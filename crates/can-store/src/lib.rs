@@ -7,6 +7,8 @@ mod memory;
 #[cfg(feature = "sqlite")]
 mod migrate;
 #[cfg(feature = "postgres")]
+pub mod pool;
+#[cfg(feature = "postgres")]
 pub mod postgres;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub mod seal;

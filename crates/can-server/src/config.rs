@@ -62,8 +62,13 @@ pub enum StoreConfig {
     Memory,
     /// Eine Datei, ein Prozess. Das Sitzungsverzeichnis bleibt dabei im Arbeitsspeicher.
     Sqlite { path: PathBuf },
-    /// Für den Betrieb mit mehreren Workern. `url_env` nennt die Variable mit der Adresse.
-    Postgres { url_env: String },
+    /// Für den Betrieb mit mehreren Workern. `url_env` nennt die Variable mit der Adresse,
+    /// `pool_size` die Verbindungen je Worker für Store und Verzeichnis (Vorgabe 8).
+    Postgres {
+        url_env: String,
+        #[serde(default)]
+        pool_size: Option<usize>,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -255,7 +260,7 @@ impl ServerConfig {
     /// Namen aller Secrets, die diese Konfiguration nennt.
     pub fn secret_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.encryption_key_env.iter().cloned().collect();
-        if let StoreConfig::Postgres { url_env } = &self.store {
+        if let StoreConfig::Postgres { url_env, .. } = &self.store {
             names.push(url_env.clone());
         }
         for agent in &self.agents {
@@ -326,15 +331,20 @@ impl ServerConfig {
                     memory: store,
                 }
             }
-            StoreConfig::Postgres { url_env } => {
+            StoreConfig::Postgres { url_env, pool_size } => {
+                let size = pool_size.unwrap_or(can_store::pool::DEFAULT_POOL_SIZE);
                 let url =
                     lookup(url_env).ok_or_else(|| invalid(format!("Variable {url_env} fehlt")))?;
-                let store = PostgresStore::connect(&url).await.map_err(invalid)?;
+                let store = PostgresStore::connect_with(&url, size)
+                    .await
+                    .map_err(invalid)?;
                 let store = match cipher {
                     Some(cipher) => store.with_cipher(cipher),
                     None => store,
                 };
-                let sessions = PostgresDirectory::connect(&url).await.map_err(invalid)?;
+                let sessions = PostgresDirectory::connect_with(&url, size)
+                    .await
+                    .map_err(invalid)?;
                 let store = Arc::new(store);
                 Storage {
                     store: store.clone(),

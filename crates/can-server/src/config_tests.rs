@@ -54,7 +54,7 @@ fn full_file_parses_and_builds_directory_and_agents() {
         ("0.0.0.0:9000", Some("worker-7"))
     );
     assert!(
-        matches!(&config.store, StoreConfig::Postgres { url_env } if url_env == "CAN_DATABASE_URL")
+        matches!(&config.store, StoreConfig::Postgres { url_env, .. } if url_env == "CAN_DATABASE_URL")
     );
     assert_eq!(
         config.agents[0].rules[0],

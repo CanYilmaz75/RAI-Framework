@@ -17,6 +17,7 @@ listen = "127.0.0.1:8080"
 [store]
 kind = "postgres"                  # oder "sqlite" (mit path) oder "memory" zum Ausprobieren
 url_env = "CAN_DATABASE_URL"       # postgres://nutzer:passwort@host:5432/datenbank
+# pool_size = 8                    # Verbindungen je Worker für Store und Verzeichnis
 
 [[agents]]
 name = "helfer"

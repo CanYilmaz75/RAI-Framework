@@ -7,10 +7,10 @@ use can_core::{
     Digest, Envelope, Event, FinishReason, SCHEMA_VERSION, SessionId, Store, StoreError, Timestamp,
     store::lease_until,
 };
-use tokio::sync::Mutex;
 
+use crate::pool::{DEFAULT_POOL_SIZE, Pool};
 use crate::seal::{self, Cipher, Sealer};
-use tokio_postgres::{Client, NoTls, error::SqlState};
+use tokio_postgres::{Client, error::SqlState};
 
 /// Jede Migration hebt die Version um eins; neue kommen ans Ende.
 const MIGRATIONS: &[&str] = &[
@@ -51,7 +51,7 @@ CREATE INDEX can_memories_namespace ON can_memories (namespace, created_at);
 /// Event-Log in PostgreSQL. Mehrere Prozesse dürfen dieselbe Datenbank nutzen; pro Sitzung
 /// schreibt immer nur einer.
 pub struct PostgresStore {
-    pub(crate) client: Mutex<Client>,
+    pub(crate) client: Pool,
     pub(crate) sealer: Sealer,
 }
 
@@ -67,16 +67,15 @@ impl PostgresStore {
     /// Verbindet sich (ohne TLS) und führt ausstehende Migrationen aus. `url` hat die Form
     /// `postgres://nutzer:passwort@host:port/datenbank`.
     pub async fn connect(url: &str) -> Result<Self, StoreError> {
-        let (mut client, connection) =
-            tokio_postgres::connect(url, NoTls).await.map_err(backend)?;
-        tokio::spawn(async move {
-            if let Err(error) = connection.await {
-                eprintln!("Verbindung zu PostgreSQL beendet: {error}");
-            }
-        });
-        Self::migrate(&mut client).await?;
+        Self::connect_with(url, DEFAULT_POOL_SIZE).await
+    }
+
+    /// Wie [`PostgresStore::connect`], mit `size` Verbindungen.
+    pub async fn connect_with(url: &str, size: usize) -> Result<Self, StoreError> {
+        let client = Pool::connect(url, size).await.map_err(backend)?;
+        Self::migrate(&mut *client.get().await).await?;
         Ok(Self {
-            client: Mutex::new(client),
+            client,
             sealer: Sealer::default(),
         })
     }
@@ -122,7 +121,7 @@ impl PostgresStore {
 #[async_trait]
 impl Store for PostgresStore {
     async fn load(&self, id: SessionId) -> Result<Vec<Envelope>, StoreError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         let rows = client
             .query(
                 "SELECT schema, payload FROM can_events WHERE session_id = $1 ORDER BY seq",
@@ -158,7 +157,7 @@ impl Store for PostgresStore {
             _ => "running",
         };
         let session = id.to_string();
-        let mut client = self.client.lock().await;
+        let mut client = self.client.get().await;
         let transaction = client.transaction().await.map_err(backend)?;
         transaction
             .execute(
@@ -230,7 +229,7 @@ impl Store for PostgresStore {
     async fn put_blob(&self, bytes: Vec<u8>) -> Result<Digest, StoreError> {
         let digest = Digest::of(&bytes);
         let sealed = self.sealer.seal_bytes(bytes)?;
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         client
             .execute(
                 "INSERT INTO can_blobs (digest, bytes) VALUES ($1, $2) ON CONFLICT DO NOTHING",
@@ -242,7 +241,7 @@ impl Store for PostgresStore {
     }
 
     async fn get_blob(&self, digest: &Digest) -> Result<Option<Vec<u8>>, StoreError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         let row = client
             .query_opt(
                 "SELECT bytes FROM can_blobs WHERE digest = $1",
@@ -256,7 +255,7 @@ impl Store for PostgresStore {
 
     async fn delete(&self, id: SessionId) -> Result<(), StoreError> {
         let session = id.to_string();
-        let mut client = self.client.lock().await;
+        let mut client = self.client.get().await;
         let transaction = client.transaction().await.map_err(backend)?;
         transaction
             .execute("DELETE FROM can_events WHERE session_id = $1", &[&session])
@@ -270,7 +269,7 @@ impl Store for PostgresStore {
     }
 
     async fn verify(&self, id: SessionId) -> Result<Option<u64>, StoreError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         let rows = client
             .query(
                 "SELECT seq, payload, chain FROM can_events WHERE session_id = $1 ORDER BY seq",
@@ -298,7 +297,7 @@ impl Store for PostgresStore {
     ) -> Result<(), StoreError> {
         let session = id.to_string();
         let (now, until) = (to_i64(now.0), to_i64(lease_until(now, ttl).0));
-        let mut client = self.client.lock().await;
+        let mut client = self.client.get().await;
         let transaction = client.transaction().await.map_err(backend)?;
         transaction
             .execute(
@@ -331,7 +330,7 @@ impl Store for PostgresStore {
     }
 
     async fn release(&self, id: SessionId, owner: &str) -> Result<(), StoreError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         client
             .execute(
                 "UPDATE can_sessions SET owner = NULL, heartbeat = NULL WHERE id = $1 AND owner = $2",

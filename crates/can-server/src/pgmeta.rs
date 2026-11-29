@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use can_core::{SessionId, Timestamp};
-use tokio::sync::Mutex;
-use tokio_postgres::{Client, NoTls, Row};
+use can_store::pool::{DEFAULT_POOL_SIZE, Pool};
+use tokio_postgres::Row;
 
 use crate::meta::{MetaError, SessionDirectory, SessionMeta, SessionStatus};
 
@@ -26,7 +26,7 @@ const COLUMNS: &str = "id, tenant, user_name, agent, created_at, status, idempot
 
 /// Verzeichnis in PostgreSQL.
 pub struct PostgresDirectory {
-    client: Mutex<Client>,
+    client: Pool,
 }
 
 fn failed(error: impl std::fmt::Display) -> MetaError {
@@ -62,23 +62,26 @@ fn from_row(row: &Row) -> Result<SessionMeta, MetaError> {
 impl PostgresDirectory {
     /// Verbindet sich (ohne TLS) und legt die Tabelle an, falls sie fehlt.
     pub async fn connect(url: &str) -> Result<Self, MetaError> {
-        let (client, connection) = tokio_postgres::connect(url, NoTls).await.map_err(failed)?;
-        tokio::spawn(async move {
-            if let Err(error) = connection.await {
-                tracing::error!(%error, "Verbindung zu PostgreSQL beendet");
-            }
-        });
-        client.batch_execute(SCHEMA).await.map_err(failed)?;
-        Ok(Self {
-            client: Mutex::new(client),
-        })
+        Self::connect_with(url, DEFAULT_POOL_SIZE).await
+    }
+
+    /// Wie [`PostgresDirectory::connect`], mit `size` Verbindungen.
+    pub async fn connect_with(url: &str, size: usize) -> Result<Self, MetaError> {
+        let client = Pool::connect(url, size).await.map_err(failed)?;
+        client
+            .get()
+            .await
+            .batch_execute(SCHEMA)
+            .await
+            .map_err(failed)?;
+        Ok(Self { client })
     }
 }
 
 #[async_trait]
 impl SessionDirectory for PostgresDirectory {
     async fn create(&self, meta: SessionMeta) -> Result<SessionMeta, MetaError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         let created_at = i64::try_from(meta.created_at.0).unwrap_or(i64::MAX);
         // Der eindeutige Index entscheidet das Rennen zweier gleicher Idempotenz-Schlüssel.
         let inserted = client
@@ -102,7 +105,7 @@ impl SessionDirectory for PostgresDirectory {
     }
 
     async fn get(&self, id: SessionId) -> Result<Option<SessionMeta>, MetaError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         let row = client
             .query_opt(
                 &format!("SELECT {COLUMNS} FROM can_session_meta WHERE id = $1"),
@@ -114,7 +117,7 @@ impl SessionDirectory for PostgresDirectory {
     }
 
     async fn list(&self, tenant: &str) -> Result<Vec<SessionMeta>, MetaError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         let rows = client
             .query(
                 &format!(
@@ -128,7 +131,7 @@ impl SessionDirectory for PostgresDirectory {
     }
 
     async fn running(&self) -> Result<Vec<SessionMeta>, MetaError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         let rows = client
             .query(
                 &format!("SELECT {COLUMNS} FROM can_session_meta WHERE status = 'running'"),
@@ -140,7 +143,7 @@ impl SessionDirectory for PostgresDirectory {
     }
 
     async fn set_status(&self, id: SessionId, status: SessionStatus) -> Result<(), MetaError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         client
             .execute(
                 "UPDATE can_session_meta SET status = $2 WHERE id = $1",
@@ -152,7 +155,7 @@ impl SessionDirectory for PostgresDirectory {
     }
 
     async fn delete(&self, id: SessionId) -> Result<(), MetaError> {
-        let client = self.client.lock().await;
+        let client = self.client.get().await;
         client
             .execute(
                 "DELETE FROM can_session_meta WHERE id = $1",

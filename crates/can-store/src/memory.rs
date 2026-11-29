@@ -108,7 +108,7 @@ mod postgres {
             now: Timestamp,
         ) -> Result<String, StoreError> {
             let (id, sealed) = (new_id(), self.sealer.seal(text)?);
-            let client = self.client.lock().await;
+            let client = self.client.get().await;
             client
                 .execute(
                     "INSERT INTO can_memories (id, namespace, created_at, text) VALUES ($1, $2, $3, $4)",
@@ -121,7 +121,7 @@ mod postgres {
 
         async fn all(&self, namespace: &str) -> Result<Vec<Memory>, StoreError> {
             let rows = {
-                let client = self.client.lock().await;
+                let client = self.client.get().await;
                 client
                     .query(
                         "SELECT id, created_at, text FROM can_memories WHERE namespace = $1
@@ -144,7 +144,7 @@ mod postgres {
         }
 
         async fn delete(&self, namespace: &str, id: &str) -> Result<bool, StoreError> {
-            let client = self.client.lock().await;
+            let client = self.client.get().await;
             let deleted = client
                 .execute(
                     "DELETE FROM can_memories WHERE namespace = $1 AND id = $2",
