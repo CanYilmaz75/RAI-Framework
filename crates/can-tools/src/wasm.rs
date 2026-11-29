@@ -32,8 +32,11 @@ const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 #[serde(rename_all = "snake_case")]
 pub enum FileAccess {
     #[default]
+    /// Kein Zugriff.
     None,
+    /// Nur lesen.
     Read,
+    /// Lesen und schreiben.
     ReadWrite,
 }
 
@@ -41,7 +44,9 @@ pub enum FileAccess {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WasmToolConfig {
+    /// Name des Tools.
     pub name: String,
+    /// Beschreibung für das Modell.
     pub description: String,
     /// Pfad zur `.wasm`-Datei (WASI Preview 1).
     pub module: PathBuf,
@@ -52,6 +57,7 @@ pub struct WasmToolConfig {
     #[serde(default = "default_effect")]
     pub effect: Effect,
     #[serde(default)]
+    /// Zugriff auf das Arbeitsverzeichnis.
     pub files: FileAccess,
     /// Hosts, die das Modul über `can.http_get` abrufen darf (`*` als Platzhalter).
     #[serde(default)]

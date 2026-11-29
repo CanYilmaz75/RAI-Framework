@@ -1,6 +1,6 @@
 use super::*;
 use crate::event::{Approver, Decision, LimitKind, SCHEMA_VERSION};
-use crate::message::StopReason;
+use crate::message::{ContentBlock, StopReason};
 use serde_json::json;
 
 fn call(n: u128) -> ToolCall {

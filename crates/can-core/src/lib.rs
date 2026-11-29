@@ -1,6 +1,7 @@
 //! Typen, Traits und Fehler des Agent-Frameworks. Kein Netzwerk.
 //!
 //! Alle anderen Crates hängen nur von diesem ab; `core` kennt keinen von ihnen.
+#![deny(missing_docs)]
 
 pub mod assemble;
 mod base64;
@@ -16,6 +17,7 @@ pub mod rules;
 pub mod schema;
 pub mod secret;
 pub mod state;
+mod state_ops;
 pub mod store;
 pub mod tool;
 

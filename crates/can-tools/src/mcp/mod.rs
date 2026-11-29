@@ -24,17 +24,26 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 #[derive(Debug, thiserror::Error)]
 pub enum McpError {
     #[error("Verbindung zum MCP-Server: {0}")]
+    /// Der Transport ist gescheitert.
     Io(String),
     #[error("MCP-Protokollfehler: {0}")]
+    /// Die Antwort verletzt das Protokoll.
     Protocol(String),
     #[error("MCP-Server meldet Fehler {code}: {message}")]
-    Server { code: i64, message: String },
+    /// Der Server meldet einen Fehler.
+    Server {
+        /// JSON-RPC-Fehlercode.
+        code: i64,
+        /// Fehlermeldung des Servers.
+        message: String,
+    },
 }
 
 /// Überträgt JSON-RPC-Nachrichten. Für eine Anfrage (mit `id`) kommt die Antwort zurück,
 /// für eine Benachrichtigung `None`.
 #[async_trait]
 pub trait Transport: Send + Sync {
+    /// Schickt eine Nachricht; bei Anfragen kommt die Antwort zurück, bei Benachrichtigungen `None`.
     async fn send(&self, message: Value) -> Result<Option<Value>, McpError>;
 }
 

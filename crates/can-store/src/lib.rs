@@ -1,5 +1,6 @@
 //! Sitzungen und Event-Verlauf: `MemoryStore`, hinter dem Feature `sqlite` der `SqliteStore` und hinter
 //! `postgres` der `PostgresStore` für viele gleichzeitige Schreiber.
+#![deny(missing_docs)]
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod memory;

@@ -1,4 +1,5 @@
 //! Eingebaute Tools. Alle Dateizugriffe bleiben im Arbeitsverzeichnis.
+#![deny(missing_docs)]
 
 mod edit;
 pub mod fs;

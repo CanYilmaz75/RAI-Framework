@@ -2,6 +2,7 @@
 
 /// Entscheidet, ob ein Text durchgelassen wird. Der Fehler nennt den Grund.
 pub trait Moderator: Send + Sync {
+    /// Prüft einen Text; `Err` nennt den Grund der Sperre.
     fn check(&self, text: &str) -> Result<(), String>;
 }
 

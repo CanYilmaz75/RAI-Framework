@@ -25,9 +25,18 @@ const MAX_WAIT: Duration = Duration::from_secs(60);
 /// Stand einer Aufgabe.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskStatus {
+    /// Läuft noch.
     Running,
-    Done { text: String },
-    Failed { reason: String },
+    /// Fertig.
+    Done {
+        /// Die Endantwort.
+        text: String,
+    },
+    /// Gescheitert oder abgebrochen.
+    Failed {
+        /// Grund.
+        reason: String,
+    },
 }
 
 struct Task {

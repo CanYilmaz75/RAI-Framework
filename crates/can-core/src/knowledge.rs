@@ -19,8 +19,11 @@ pub const DEFAULT_NAMESPACE: &str = "default";
 /// Ein gespeicherter Eintrag, bei Suchergebnissen mit Relevanz.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
+    /// Kennung, etwa für `forget`.
     pub id: String,
+    /// Der gespeicherte Text.
     pub text: String,
+    /// Zeitpunkt des Speicherns.
     pub created_at: Timestamp,
     /// Relevanz für die Suche; 0 außerhalb einer Suche.
     #[serde(default)]

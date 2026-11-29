@@ -24,6 +24,7 @@ pub enum SandboxMode {
 #[serde(deny_unknown_fields)]
 pub struct Sandbox {
     #[serde(default)]
+    /// Art der Isolation.
     pub mode: SandboxMode,
     /// Darf das Programm ins Netzwerk?
     #[serde(default)]

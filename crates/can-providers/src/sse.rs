@@ -8,7 +8,9 @@ use futures::{Stream, StreamExt};
 /// Ein vollständiges Server-Sent Event.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SseEvent {
+    /// Name aus der Zeile `event:`.
     pub event: Option<String>,
+    /// Inhalt der Zeilen `data:`.
     pub data: String,
 }
 

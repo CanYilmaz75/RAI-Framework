@@ -151,6 +151,7 @@ impl Agent {
 /// Alle Fehler einer Konfiguration, gesammelt.
 #[derive(Debug, PartialEq, Eq)]
 pub struct BuildError {
+    /// Alle gefundenen Probleme.
     pub problems: Vec<String>,
 }
 

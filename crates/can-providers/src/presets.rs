@@ -3,7 +3,9 @@
 /// Ein bekannter Anbieter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preset {
+    /// Kurzname, etwa `groq`.
     pub name: &'static str,
+    /// Basis-URL der OpenAI-kompatiblen API.
     pub base_url: &'static str,
     /// Variable, aus der der Schlüssel kommt; `None`, wenn keiner nötig ist.
     pub key_env: Option<&'static str>,

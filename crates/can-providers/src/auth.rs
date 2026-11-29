@@ -17,8 +17,11 @@ pub enum TokenSource {
     /// Ein Programm, das das Token auf die Standardausgabe schreibt, etwa
     /// `gcloud auth print-access-token`.
     Command {
+        /// Das Programm.
         program: String,
+        /// Seine Argumente.
         args: Vec<String>,
+        /// Zuletzt gelesenes Token und wann es gelesen wurde.
         cache: Mutex<Option<(Secret<String>, Instant)>>,
     },
 }

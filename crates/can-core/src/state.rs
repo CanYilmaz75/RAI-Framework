@@ -7,15 +7,19 @@ use serde_json::{Map, Value};
 
 use crate::event::{Digest, Envelope, Event, FinishReason, Timestamp, ToolCall};
 use crate::ids::{CallId, RunId};
-use crate::message::{ContentBlock, Message, Role, ToolOutput, Usage};
+use crate::message::{Message, Role, ToolOutput, Usage};
 use crate::tool::ToolSpec;
 
 /// Harte Limits eines Laufs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Limits {
+    /// Höchstzahl der Modellanfragen.
     pub max_steps: u32,
+    /// Höchstzahl der Token über alle Anfragen.
     pub max_tokens: u64,
+    /// Zeitlimit des Laufs.
     pub timeout: Duration,
+    /// Höchstzahl der Tool-Aufrufe in einer Antwort.
     pub max_tool_calls_per_step: u32,
 }
 
@@ -33,11 +37,17 @@ impl Default for Limits {
 /// Unveränderliche Konfiguration, mit der ein Zustand gefaltet wird.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RunConfig {
+    /// Name des Modells.
     pub model: String,
+    /// System-Prompt.
     pub system: Option<String>,
+    /// Verfügbare Tools.
     pub tools: Vec<ToolSpec>,
+    /// Limits.
     pub limits: Limits,
+    /// Höchstzahl der Token pro Antwort.
     pub max_output: Option<u32>,
+    /// Zusätzliche Parameter für den Anbieter.
     pub extra: Map<String, Value>,
     /// Kontextfenster des Modells in Token; null heißt unbekannt, dann wird nie kompaktiert.
     #[serde(default)]
@@ -67,10 +77,15 @@ impl RunConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
+    /// Kein Lauf aktiv.
     Idle,
+    /// Wartet auf das Modell.
     AwaitModel,
+    /// Wartet auf Entscheidungen über Tool-Aufrufe.
     AwaitPolicy,
+    /// Tools laufen.
     RunTools,
+    /// Der Lauf ist beendet.
     Done,
 }
 
@@ -78,18 +93,31 @@ pub enum Phase {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum CallStatus {
+    /// Vom Modell angefordert.
     Requested,
+    /// Wartet auf einen Menschen.
     AwaitingApproval,
+    /// Freigegeben.
     Allowed,
+    /// Abgelehnt.
     Denied,
+    /// Läuft.
     Started,
-    Finished { output: ToolOutput, is_error: bool },
+    /// Fertig.
+    Finished {
+        /// Ergebnis.
+        output: ToolOutput,
+        /// Ob das Ergebnis ein Fehler ist.
+        is_error: bool,
+    },
 }
 
 /// Ein Tool-Aufruf und sein Stand.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PendingCall {
+    /// Der Aufruf.
     pub call: ToolCall,
+    /// Sein Stand.
     pub status: CallStatus,
     /// Hat ein Mensch die Argumente bei der Freigabe geändert?
     #[serde(default)]
@@ -109,15 +137,20 @@ impl PendingCall {
 /// Stand der Kontextverdichtung: alles bis `up_to_seq` ist durch `summary` ersetzt.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Compaction {
+    /// Letzte zusammengefasste Position.
     pub up_to_seq: u64,
+    /// Die Zusammenfassung.
     pub summary: Message,
 }
 
 /// Der gesamte Zustand einer Sitzung samt laufendem Lauf.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RunState {
+    /// Konfiguration, mit der gefaltet wird.
     pub config: RunConfig,
+    /// Phase des Laufs.
     pub phase: Phase,
+    /// Der aktuelle oder letzte Lauf.
     pub run_id: Option<RunId>,
     /// Gesprächsverlauf der Sitzung über alle Läufe.
     pub messages: Vec<Message>,
@@ -133,9 +166,11 @@ pub struct RunState {
     pub pending: Vec<PendingCall>,
     /// Token-Verbrauch des aktuellen Laufs.
     pub usage: Usage,
+    /// Beginn des aktuellen Laufs.
     pub started_at: Option<Timestamp>,
     /// Position, die das nächste dauerhafte Event bekommt.
     pub next_seq: u64,
+    /// Ende des letzten Laufs.
     pub finish: Option<FinishReason>,
     /// Hat ein als vertraulich markiertes Tool in dieser Sitzung Daten geliefert?
     #[serde(default)]
@@ -320,75 +355,6 @@ impl RunState {
     pub fn last_assistant_text(&self) -> String {
         let mut assistant = self.messages.iter().filter(|m| m.role == Role::Assistant);
         assistant.next_back().map(Message::text).unwrap_or_default()
-    }
-
-    fn push_message(&mut self, message: Message, seq: u64) {
-        self.messages.push(message);
-        self.message_seqs.push(seq);
-    }
-
-    fn set_status(&mut self, id: CallId, status: CallStatus) {
-        if let Some(pending) = self
-            .pending
-            .iter_mut()
-            .find(|pending| pending.call.id == id)
-        {
-            pending.status = status;
-        }
-    }
-
-    /// Nach jeder Entscheidung und jedem Ergebnis: Sind alle Aufrufe entschieden, geht es in
-    /// `RunTools`; sind alle fertig, wandern die Ergebnisse in Aufrufreihenfolge in den Verlauf.
-    fn settle(&mut self, seq: u64) {
-        if self.pending.is_empty() || self.pending.iter().any(PendingCall::is_unresolved) {
-            return;
-        }
-        self.phase = Phase::RunTools;
-        let finished =
-            |pending: &PendingCall| matches!(pending.status, CallStatus::Finished { .. });
-        if self.pending.iter().all(finished) {
-            self.close_pending(seq);
-        }
-    }
-
-    /// Gibt die eingeschobenen Nachrichten in den Verlauf, sobald das gefahrlos geht.
-    fn flush_injected(&mut self) {
-        for (seq, message) in std::mem::take(&mut self.injected) {
-            self.push_message(message, seq);
-        }
-    }
-
-    /// Schreibt für jeden offenen Aufruf ein Ergebnis in den Verlauf, damit dieser gültig bleibt.
-    fn close_pending(&mut self, seq: u64) {
-        if self.pending.is_empty() {
-            return;
-        }
-        let content = self
-            .pending
-            .drain(..)
-            .map(|pending| match pending.status {
-                CallStatus::Finished { output, is_error } => ContentBlock::ToolResult {
-                    call_id: pending.call.id,
-                    output,
-                    is_error,
-                },
-                _ => ContentBlock::ToolResult {
-                    call_id: pending.call.id,
-                    output: ToolOutput::text(
-                        "Der Lauf endete, bevor dieses Tool ein Ergebnis lieferte.",
-                    ),
-                    is_error: true,
-                },
-            })
-            .collect();
-        self.push_message(
-            Message {
-                role: Role::Tool,
-                content,
-            },
-            seq,
-        );
-        self.flush_injected();
     }
 }
 

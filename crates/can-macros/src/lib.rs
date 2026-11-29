@@ -16,6 +16,7 @@
 //! (Vorgabe: nicht idempotent), `timeout = <Sekunden>` (Vorgabe 60) und `name = "..."`.
 //! Der erste Parameter darf eine Referenz auf `ToolCtx` sein; alle weiteren sind Argumente
 //! des Modells. Ein `Option<T>` ist kein Pflichtfeld.
+#![deny(missing_docs)]
 
 mod expand;
 

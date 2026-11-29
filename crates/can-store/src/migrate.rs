@@ -76,4 +76,34 @@ mod tests {
             .unwrap();
         assert_eq!(tables, 3);
     }
+
+    #[test]
+    fn a_database_from_the_first_version_is_upgraded_without_losing_data() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(MIGRATIONS[0]).unwrap();
+        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO sessions VALUES ('s1', 1, '{}', 'finished', NULL, NULL);
+                 INSERT INTO events VALUES ('s1', 0, 1, 1, 'run_started', '{}');",
+            )
+            .unwrap();
+        prepare(&mut connection).unwrap();
+        let version: usize = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, MIGRATIONS.len());
+        let kept: (String, Option<String>) = connection
+            .query_row(
+                "SELECT payload, chain FROM events WHERE session_id = 's1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, ("{}".to_owned(), None));
+        let memories: usize = connection
+            .query_row("SELECT count(*) FROM memories", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(memories, 0);
+    }
 }

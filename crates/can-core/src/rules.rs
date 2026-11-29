@@ -21,6 +21,7 @@ pub struct Rule {
     /// Muster pro Argument der obersten Ebene; ein fehlendes Argument passt nie.
     #[serde(default)]
     pub args: BTreeMap<String, String>,
+    /// Entscheidung, wenn die Regel passt.
     pub decision: Decision,
 }
 
@@ -78,6 +79,7 @@ impl Rule {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RuleSet {
     #[serde(default)]
+    /// Die Regeln; die strengste passende gewinnt.
     pub rules: Vec<Rule>,
 }
 

@@ -25,18 +25,26 @@ pub struct Schema(pub Value);
 /// Was das Modell über ein Tool erfährt.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolDecl {
+    /// Name des Tools.
     pub name: String,
+    /// Beschreibung für das Modell.
     pub description: String,
+    /// JSON-Schema der Argumente.
     pub input_schema: Schema,
 }
 
 /// Eine Modellanfrage im neutralen Format.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Request {
+    /// Name des Modells.
     pub model: String,
+    /// System-Prompt.
     pub system: Option<String>,
+    /// Der Verlauf.
     pub messages: Vec<Message>,
+    /// Verfügbare Tools.
     pub tools: Vec<ToolDecl>,
+    /// Höchstzahl der Token in der Antwort.
     pub max_output: Option<u32>,
     /// Anbieterspezifische Parameter, die unverändert durchgereicht werden.
     pub extra: Map<String, Value>,
@@ -46,26 +54,40 @@ pub struct Request {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Chunk {
+    /// Neuer Text.
     TextDelta {
+        /// Der Text.
         text: String,
     },
+    /// Ein Tool-Aufruf beginnt.
     ToolCallStart {
+        /// Position des Aufrufs in der Antwort.
         index: u32,
+        /// Kennung des Aufrufs.
         id: CallId,
+        /// Name des Tools.
         name: String,
     },
+    /// Weitere Zeichen der Argumente.
     ToolCallArgs {
+        /// Position des Aufrufs in der Antwort.
         index: u32,
+        /// Neue Zeichen des JSON-Texts.
         delta: String,
     },
     /// Signatur des Anbieters zu einem Tool-Aufruf, die bei der nächsten Anfrage unverändert
     /// zurückgehen muss (etwa `thoughtSignature` bei Gemini).
     ToolCallSignature {
+        /// Position des Aufrufs in der Antwort.
         index: u32,
+        /// Die Signatur.
         signature: String,
     },
+    /// Die Antwort ist vollständig.
     Done {
+        /// Verbrauch.
         usage: Usage,
+        /// Warum das Modell aufgehört hat.
         stop: StopReason,
     },
 }
@@ -73,11 +95,17 @@ pub enum Chunk {
 /// Was ein Modell kann.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capabilities {
+    /// Kann Tools aufrufen.
     pub tools: bool,
+    /// Kann mehrere Tools in einer Antwort aufrufen.
     pub parallel_tool_calls: bool,
+    /// Versteht Bilder.
     pub images: bool,
+    /// Unterstützt Prompt-Caching.
     pub prompt_cache: bool,
+    /// Größe des Kontextfensters in Token.
     pub context_window: u32,
+    /// Höchstzahl der Ausgabe-Token.
     pub max_output: u32,
 }
 
@@ -86,16 +114,28 @@ pub struct Capabilities {
 #[non_exhaustive]
 pub enum ProviderError {
     #[error("Rate-Limit erreicht")]
-    RateLimited { retry_after: Option<Duration> },
+    /// Zu viele Anfragen; wiederholbar.
+    RateLimited {
+        /// Wartezeit, die der Anbieter nennt.
+        retry_after: Option<Duration>,
+    },
     #[error("Anbieter überlastet")]
+    /// Anbieter überlastet; wiederholbar.
     Overloaded,
     #[error("Netzwerkfehler: {0}")]
+    /// Netzwerkfehler; wiederholbar.
     Network(#[source] BoxError),
     #[error("Kontext zu lang (Limit {limit} Token)")]
-    ContextTooLong { limit: u32 },
+    /// Der Verlauf passt nicht ins Kontextfenster.
+    ContextTooLong {
+        /// Größe des Fensters.
+        limit: u32,
+    },
     #[error("Anmeldung fehlgeschlagen")]
+    /// Schlüssel fehlt oder ist ungültig.
     Auth,
     #[error("ungültige Anfrage: {0}")]
+    /// Der Anbieter hat die Anfrage abgelehnt.
     InvalidRequest(String),
     /// Unerwartete Antwortform.
     #[error("Protokollfehler: {0}")]

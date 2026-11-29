@@ -16,8 +16,11 @@ const MAX_BYTES: u64 = 256 * 1024;
 /// Ein Skill: Kurzangaben aus dem Kopf der Datei und ihr voller Text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Skill {
+    /// Name aus dem Kopf der `SKILL.md`.
     pub name: String,
+    /// Wann der Skill passt; steht im System-Prompt.
     pub description: String,
+    /// Die volle Anleitung.
     pub body: String,
 }
 

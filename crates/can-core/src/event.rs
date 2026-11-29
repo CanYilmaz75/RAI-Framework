@@ -53,8 +53,11 @@ impl fmt::Display for Digest {
 /// Ein vom Modell angeforderter Tool-Aufruf.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
+    /// Kennung, unter der das Ergebnis zurückgeht.
     pub id: CallId,
+    /// Name des Tools.
     pub name: String,
+    /// Argumente als JSON.
     pub input: Value,
 }
 
@@ -62,8 +65,11 @@ pub struct ToolCall {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
+    /// Ohne Rückfrage ausführen.
     Allow,
+    /// Einen Menschen fragen.
     Ask,
+    /// Nicht ausführen.
     Deny,
 }
 
@@ -71,7 +77,9 @@ pub enum Decision {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Approver {
+    /// Eine Regel der Policy.
     Rule,
+    /// Ein Mensch.
     Human,
 }
 
@@ -79,9 +87,13 @@ pub enum Approver {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LimitKind {
+    /// Zu viele Modellanfragen.
     Steps,
+    /// Zu viele Token.
     Tokens,
+    /// Zeitlimit überschritten.
     Time,
+    /// Zu viele Tool-Aufrufe in einer Antwort.
     ToolCalls,
 }
 
@@ -90,10 +102,20 @@ pub enum LimitKind {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum FinishReason {
+    /// Das Modell hat ohne weitere Tool-Aufrufe geantwortet.
     Completed,
-    LimitReached { limit: LimitKind },
+    /// Ein Limit wurde erreicht.
+    LimitReached {
+        /// Welches.
+        limit: LimitKind,
+    },
+    /// Abgebrochen, von außen oder durch Verwerfen des Laufs.
     Cancelled,
-    Error { message: String },
+    /// Fehler, der den Lauf beendet hat.
+    Error {
+        /// Beschreibung.
+        message: String,
+    },
 }
 
 /// Name des Planungs-Tools. Ruft das Modell es erfolgreich auf, wird sein Argument zum Plan
@@ -104,15 +126,20 @@ pub const PLAN_TOOL: &str = "write_todos";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TodoStatus {
+    /// Noch offen.
     Pending,
+    /// In Arbeit.
     InProgress,
+    /// Erledigt.
     Completed,
 }
 
 /// Eine Aufgabe im Plan des Agenten.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Todo {
+    /// Was zu tun ist.
     pub content: String,
+    /// Stand.
     pub status: TodoStatus,
 }
 
@@ -121,9 +148,13 @@ pub struct Todo {
 pub struct Envelope {
     /// Lückenlos pro Sitzung. Flüchtige Events tragen die Position des letzten dauerhaften.
     pub seq: u64,
+    /// Lauf, zu dem das Event gehört.
     pub run_id: RunId,
+    /// Zeitpunkt des Schreibens.
     pub ts: Timestamp,
+    /// Schema-Version des Events; ältere werden beim Laden hochgehoben.
     pub schema: u16,
+    /// Das Event selbst.
     pub event: Event,
 }
 
@@ -132,62 +163,97 @@ pub struct Envelope {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Event {
+    /// Ein Lauf beginnt mit dieser Eingabe.
     RunStarted {
+        /// Eingabe des Nutzers.
         input: Message,
+        /// Prüfsumme der Konfiguration, mit der der Lauf startete.
         config_digest: Digest,
     },
+    /// Eine Modellanfrage ging hinaus.
     ModelRequested {
+        /// Zähler der Modellanfrage im Lauf.
         step: u32,
     },
     /// Flüchtig: wird nicht gespeichert, der volle Text steht in `ModelResponded`.
     TextDelta {
+        /// Zähler der Modellanfrage im Lauf.
         step: u32,
+        /// Neuer Text seit dem letzten Delta.
         text: String,
     },
+    /// Die vollständige Antwort des Modells.
     ModelResponded {
+        /// Zähler der Modellanfrage im Lauf.
         step: u32,
+        /// Die Antwort.
         message: Message,
+        /// Verbrauch dieser Anfrage.
         usage: Usage,
+        /// Warum das Modell aufgehört hat.
         stop: StopReason,
     },
+    /// Das Modell möchte ein Tool aufrufen.
     ToolRequested {
+        /// Der Aufruf.
         call: ToolCall,
     },
+    /// Der Aufruf wartet auf einen Menschen.
     ApprovalNeeded {
+        /// Betroffener Aufruf.
         call_id: CallId,
     },
+    /// Über den Aufruf wurde entschieden.
     ApprovalResolved {
+        /// Betroffener Aufruf.
         call_id: CallId,
+        /// Die Entscheidung.
         decision: Decision,
+        /// Wer entschieden hat.
         by: Approver,
     },
+    /// Das Tool läuft.
     ToolStarted {
+        /// Betroffener Aufruf.
         call_id: CallId,
     },
+    /// Das Tool ist fertig.
     ToolFinished {
+        /// Betroffener Aufruf.
         call_id: CallId,
+        /// Ergebnis, eventuell gekürzt.
         output: ToolOutput,
+        /// Ob das Ergebnis ein Fehler ist.
         is_error: bool,
     },
+    /// Der Verlauf bis zu einer Position wurde zusammengefasst.
     Compacted {
+        /// Letzte Position, die die Zusammenfassung abdeckt.
         up_to_seq: u64,
+        /// Die Zusammenfassung.
         summary: Message,
     },
     /// Eine Nachricht kam während des laufenden Laufs dazu. Sie geht vor der nächsten
     /// Modellanfrage in den Verlauf, ohne einen Tool-Aufruf von seinem Ergebnis zu trennen.
     MessageInjected {
+        /// Die Nachricht.
         message: Message,
     },
     /// Der Plan der Sitzung wurde neu geschrieben.
     PlanUpdated {
+        /// Der vollständige neue Plan.
         todos: Vec<Todo>,
     },
     /// Ein Mensch hat bei der Freigabe die Argumente des Aufrufs geändert.
     ToolArgsEdited {
+        /// Betroffener Aufruf.
         call_id: CallId,
+        /// Die geänderten Argumente.
         input: Value,
     },
+    /// Der Lauf ist beendet.
     RunFinished {
+        /// Warum.
         reason: FinishReason,
     },
 }
@@ -220,135 +286,5 @@ impl Event {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    /// Je ein Beispiel pro Variante; auch von anderen Tests nutzbar.
-    pub(crate) fn all_events() -> Vec<Event> {
-        let call_id = CallId::from_parts(5, 5);
-        let call = ToolCall {
-            id: call_id,
-            name: "read_file".into(),
-            input: json!({"path": "x"}),
-        };
-        vec![
-            Event::RunStarted {
-                input: Message::user("hi"),
-                config_digest: Digest::of(b"cfg"),
-            },
-            Event::ModelRequested { step: 1 },
-            Event::TextDelta {
-                step: 1,
-                text: "ha".into(),
-            },
-            Event::ModelResponded {
-                step: 1,
-                message: Message::assistant("hallo"),
-                usage: Usage {
-                    input_tokens: 3,
-                    output_tokens: 4,
-                    cached_tokens: 1,
-                },
-                stop: StopReason::EndTurn,
-            },
-            Event::ToolRequested { call },
-            Event::ApprovalNeeded { call_id },
-            Event::ApprovalResolved {
-                call_id,
-                decision: Decision::Allow,
-                by: Approver::Human,
-            },
-            Event::ToolStarted { call_id },
-            Event::ToolFinished {
-                call_id,
-                output: ToolOutput::text("ok"),
-                is_error: false,
-            },
-            Event::Compacted {
-                up_to_seq: 9,
-                summary: Message::assistant("kurz"),
-            },
-            Event::MessageInjected {
-                message: Message::user("noch etwas"),
-            },
-            Event::PlanUpdated {
-                todos: vec![Todo {
-                    content: "Datei lesen".into(),
-                    status: TodoStatus::InProgress,
-                }],
-            },
-            Event::ToolArgsEdited {
-                call_id,
-                input: json!({"path": "y"}),
-            },
-            Event::RunFinished {
-                reason: FinishReason::LimitReached {
-                    limit: LimitKind::Steps,
-                },
-            },
-            Event::RunFinished {
-                reason: FinishReason::Error {
-                    message: "kaputt".into(),
-                },
-            },
-        ]
-    }
-
-    #[test]
-    fn every_event_roundtrips_in_an_envelope() {
-        for (seq, event) in all_events().into_iter().enumerate() {
-            let envelope = Envelope {
-                seq: seq as u64,
-                run_id: RunId::from_parts(1, 1),
-                ts: Timestamp(1_000),
-                schema: SCHEMA_VERSION,
-                event,
-            };
-            let json = serde_json::to_string(&envelope).unwrap();
-            assert_eq!(
-                serde_json::from_str::<Envelope>(&json).unwrap(),
-                envelope,
-                "{json}"
-            );
-        }
-    }
-
-    #[test]
-    fn only_text_delta_is_volatile() {
-        for event in all_events() {
-            assert_eq!(event.is_durable(), event.kind() != "text_delta");
-        }
-    }
-
-    #[test]
-    fn kind_matches_serde_tag() {
-        for event in all_events() {
-            let value = serde_json::to_value(&event).unwrap();
-            assert_eq!(value["type"], event.kind());
-        }
-    }
-
-    #[test]
-    fn digest_is_stable_and_distinguishes() {
-        assert_eq!(
-            Digest::of(b""),
-            Digest("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".into())
-        );
-        assert_ne!(Digest::of(b"a"), Digest::of(b"b"));
-        assert_eq!(Digest::of(b"a").to_string().len(), 64);
-    }
-
-    #[test]
-    fn decision_orders_by_strictness() {
-        assert!(Decision::Allow < Decision::Ask && Decision::Ask < Decision::Deny);
-    }
-
-    #[test]
-    fn timestamp_arithmetic_saturates() {
-        assert_eq!(Timestamp(5).plus_millis(10), Timestamp(15));
-        assert_eq!(Timestamp(u64::MAX).plus_millis(1), Timestamp(u64::MAX));
-        assert_eq!(Timestamp(15).millis_since(Timestamp(5)), 10);
-        assert_eq!(Timestamp(5).millis_since(Timestamp(15)), 0);
-    }
-}
+#[path = "event_tests.rs"]
+mod tests;

@@ -25,6 +25,7 @@
 //! # Ok(())
 //! # }
 //! ```
+#![deny(missing_docs)]
 
 pub use can_core as core;
 pub use can_macros::tool;

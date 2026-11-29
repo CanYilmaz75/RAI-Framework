@@ -18,6 +18,7 @@ pub struct ProviderSettings {
     /// `bedrock` oder eine OpenAI-kompatible Voreinstellung wie `ollama` oder `groq`.
     #[serde(default)]
     pub kind: String,
+    /// Abweichende Basis-URL, etwa für einen Proxy.
     pub base_url: Option<String>,
     /// Variable mit dem Schlüssel; ohne Angabe gilt die übliche Variable des Anbieters.
     pub api_key_env: Option<String>,

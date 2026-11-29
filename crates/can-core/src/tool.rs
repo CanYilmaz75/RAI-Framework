@@ -20,20 +20,30 @@ use crate::secret::SecretsHandle;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    /// Liest nur.
     ReadOnly,
+    /// Ändert etwas, etwa Dateien.
     Write,
+    /// Wirkt nach außen, etwa Netzwerk oder Programme.
     External,
 }
 
 /// Beschreibung eines Tools.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolSpec {
+    /// Name, unter dem das Modell es aufruft.
     pub name: String,
+    /// Beschreibung für das Modell.
     pub description: String,
+    /// JSON-Schema der Argumente.
     pub input_schema: Schema,
+    /// Wirkungsklasse für die Policy.
     pub effect: Effect,
+    /// Darf nach einem Absturz gefahrlos wiederholt werden.
     pub idempotent: bool,
+    /// Zeitlimit eines Aufrufs.
     pub timeout: Duration,
+    /// Längere Ausgaben werden gekürzt.
     pub max_output_bytes: usize,
     /// Liefert das Tool vertrauliche Daten? Dann greift danach der Schutz vor Datenabfluss.
     #[serde(default)]
@@ -119,13 +129,19 @@ impl ProgressSink {
 
 /// Kontext eines Tool-Aufrufs.
 pub struct ToolCtx {
+    /// Sitzung des Aufrufs.
     pub session: SessionId,
+    /// Kennung des Aufrufs.
     pub call_id: CallId,
     /// Bereits kanonisiert.
     pub workdir: PathBuf,
+    /// Wird ausgelöst, wenn der Lauf abbricht.
     pub cancel: CancellationToken,
+    /// Uhr des Agenten; in Tests steuerbar.
     pub clock: Arc<dyn Clock>,
+    /// Für Zwischenstände.
     pub progress: ProgressSink,
+    /// Secrets, die das Tool lesen darf.
     pub secrets: SecretsHandle,
     /// Namensraum des Laufs, etwa der Mandant; trennt zum Beispiel das Gedächtnis.
     pub namespace: String,

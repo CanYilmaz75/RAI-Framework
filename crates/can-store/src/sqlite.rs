@@ -17,9 +17,11 @@ use crate::seal::{self, Cipher, Sealer};
 /// Kurzangaben zu einer gespeicherten Sitzung.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionInfo {
+    /// Kennung.
     pub id: SessionId,
     /// `running`, `finished` oder `failed`.
     pub status: String,
+    /// Zahl der gespeicherten Events.
     pub events: u64,
 }
 

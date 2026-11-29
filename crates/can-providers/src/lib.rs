@@ -7,6 +7,7 @@
 //! - `vertex`: zusätzlich Claude auf Vertex AI
 //! - `bedrock`: Amazon Bedrock über die Converse-API
 //! - `all`: alles davon samt [`settings::ProviderSettings`]
+#![deny(missing_docs)]
 
 #[cfg(feature = "anthropic")]
 pub mod anthropic;

@@ -9,30 +9,41 @@ use tokio_util::sync::CancellationToken;
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
     #[error(transparent)]
+    /// Fehler des Stores.
     Store(#[from] StoreError),
     #[error("die Sitzung enthält einen unterbrochenen Lauf; er muss zuerst fortgesetzt werden")]
+    /// In der Sitzung ist ein Lauf unterbrochen.
     Interrupted,
     #[error("in dieser Sitzung gibt es keinen unterbrochenen Lauf")]
+    /// Es gibt nichts fortzusetzen.
     NothingToResume,
     #[error("der Lauf ist bereits beendet oder sein Empfänger wurde geschlossen")]
+    /// Der Lauf ist schon beendet.
     Closed,
     #[error("die Eingabe wurde vom Inhaltsfilter abgelehnt: {0}")]
+    /// Der Inhaltsfilter hat die Eingabe gesperrt.
     Blocked(String),
     #[error("das Modell lieferte keine gültige strukturierte Antwort: {0}")]
+    /// Die strukturierte Antwort passt nicht zum Schema.
     Structured(String),
     #[error("an dieser Position gibt es nichts zu verzweigen")]
+    /// An der Position lässt sich nicht verzweigen.
     NothingToFork,
     #[error("die Lauf-Task ist abgestürzt: {0}")]
+    /// Die Task des Laufs ist abgestürzt.
     Task(String),
 }
 
 /// Ergebnis eines beendeten Laufs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outcome {
+    /// Warum der Lauf endete.
     pub reason: FinishReason,
     /// Text der letzten Assistentennachricht.
     pub text: String,
+    /// Verbrauch des Laufs.
     pub usage: Usage,
+    /// Zahl der Modellanfragen.
     pub steps: u32,
 }
 

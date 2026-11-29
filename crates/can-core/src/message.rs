@@ -10,16 +10,22 @@ use crate::ids::CallId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    /// Anweisungen an das Modell.
     System,
+    /// Der Mensch oder die aufrufende Anwendung.
     User,
+    /// Das Modell.
     Assistant,
+    /// Ergebnisse von Tools.
     Tool,
 }
 
 /// Eine Nachricht im Gesprächsverlauf.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    /// Absender.
     pub role: Role,
+    /// Inhalt in Blöcken.
     pub content: Vec<ContentBlock>,
 }
 
@@ -28,23 +34,38 @@ pub struct Message {
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ContentBlock {
+    /// Text.
     Text(String),
+    /// Ein Bild.
     Image {
+        /// MIME-Typ, etwa `image/png`.
         media_type: String,
+        /// Bilddaten.
         data: Bytes,
     },
+    /// Ein Tool-Aufruf des Modells.
     ToolUse {
+        /// Kennung des Aufrufs.
         id: CallId,
+        /// Name des Tools.
         name: String,
+        /// Argumente als JSON.
         input: Value,
     },
+    /// Das Ergebnis eines Tool-Aufrufs.
     ToolResult {
+        /// Kennung des Aufrufs.
         call_id: CallId,
+        /// Das Ergebnis.
         output: ToolOutput,
+        /// Ob das Ergebnis ein Fehler ist.
         is_error: bool,
     },
+    /// Gedankengang des Modells, falls der Anbieter ihn liefert.
     Reasoning {
+        /// Der Text.
         text: String,
+        /// Signatur, die unverändert zurück an den Anbieter muss.
         signature: Option<String>,
     },
 }
@@ -115,8 +136,15 @@ pub struct ToolOutput(pub Vec<OutputBlock>);
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum OutputBlock {
+    /// Text.
     Text(String),
-    Image { media_type: String, data: Bytes },
+    /// Ein Bild.
+    Image {
+        /// MIME-Typ, etwa `image/png`.
+        media_type: String,
+        /// Bilddaten.
+        data: Bytes,
+    },
 }
 
 impl ToolOutput {
@@ -181,8 +209,11 @@ impl<'de> Deserialize<'de> for Bytes {
 /// Token-Verbrauch einer oder mehrerer Modellantworten.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// Token der Eingabe.
     pub input_tokens: u64,
+    /// Token der Ausgabe.
     pub output_tokens: u64,
+    /// Davon aus dem Prompt-Cache gelesen.
     pub cached_tokens: u64,
 }
 
@@ -206,8 +237,10 @@ impl Usage {
 #[serde(deny_unknown_fields)]
 pub struct Pricing {
     #[serde(default)]
+    /// Preis je Million Token der Eingabe.
     pub input_per_million: f64,
     #[serde(default)]
+    /// Preis je Million Token der Ausgabe.
     pub output_per_million: f64,
     /// Preis für Eingabe-Token aus dem Cache; ohne Angabe gilt der Eingabepreis.
     pub cached_per_million: Option<f64>,
@@ -230,148 +263,16 @@ impl Pricing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
+    /// Das Modell ist fertig.
     EndTurn,
+    /// Das Modell wartet auf Tool-Ergebnisse.
     ToolUse,
+    /// Die Ausgabegrenze wurde erreicht.
     MaxTokens,
+    /// Ein anderer Grund.
     Other,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn roundtrip<T: Serialize + for<'a> Deserialize<'a> + PartialEq + std::fmt::Debug>(value: &T) {
-        let json = serde_json::to_string(value).unwrap();
-        assert_eq!(&serde_json::from_str::<T>(&json).unwrap(), value, "{json}");
-    }
-
-    #[test]
-    fn every_content_block_roundtrips() {
-        let id = CallId::from_parts(1, 1);
-        let message = Message {
-            role: Role::Assistant,
-            content: vec![
-                ContentBlock::Text("hallo".into()),
-                ContentBlock::Image {
-                    media_type: "image/png".into(),
-                    data: Bytes(vec![0, 255, 16]),
-                },
-                ContentBlock::ToolUse {
-                    id,
-                    name: "read_file".into(),
-                    input: json!({"path": "a"}),
-                },
-                ContentBlock::ToolResult {
-                    call_id: id,
-                    output: ToolOutput::text("ok"),
-                    is_error: false,
-                },
-                ContentBlock::Reasoning {
-                    text: "hm".into(),
-                    signature: Some("sig".into()),
-                },
-            ],
-        };
-        roundtrip(&message);
-    }
-
-    #[test]
-    fn constructors_and_text() {
-        assert_eq!(Message::user("a").role, Role::User);
-        assert_eq!(Message::assistant("b").text(), "b");
-        assert_eq!(Message::from("c"), Message::user("c"));
-        assert_eq!(Message::from(String::from("d")), Message::user("d"));
-    }
-
-    #[test]
-    fn tool_uses_keeps_order() {
-        let (a, b) = (CallId::from_parts(1, 1), CallId::from_parts(1, 2));
-        let message = Message {
-            role: Role::Assistant,
-            content: vec![
-                ContentBlock::ToolUse {
-                    id: a,
-                    name: "x".into(),
-                    input: json!({}),
-                },
-                ContentBlock::Text("dazwischen".into()),
-                ContentBlock::ToolUse {
-                    id: b,
-                    name: "y".into(),
-                    input: json!({}),
-                },
-            ],
-        };
-        let ids: Vec<CallId> = message.tool_uses().iter().map(|call| call.id).collect();
-        assert_eq!(ids, vec![a, b]);
-    }
-
-    #[test]
-    fn tool_output_text_ignores_images() {
-        let output = ToolOutput(vec![
-            OutputBlock::Text("a".into()),
-            OutputBlock::Image {
-                media_type: "image/png".into(),
-                data: Bytes(vec![1]),
-            },
-            OutputBlock::Text("b".into()),
-        ]);
-        assert_eq!(output.as_text(), "ab");
-        assert_eq!(ToolOutput::from("x"), ToolOutput::from(String::from("x")));
-        roundtrip(&output);
-    }
-
-    #[test]
-    fn bytes_reject_bad_hex() {
-        assert!(serde_json::from_str::<Bytes>("\"abc\"").is_err());
-        assert!(serde_json::from_str::<Bytes>("\"zz\"").is_err());
-        assert_eq!(
-            serde_json::to_string(&Bytes(vec![10, 171])).unwrap(),
-            "\"0aab\""
-        );
-    }
-
-    #[test]
-    fn pricing_turns_usage_into_cost() {
-        let pricing = Pricing {
-            input_per_million: 3.0,
-            output_per_million: 15.0,
-            cached_per_million: Some(0.3),
-        };
-        let usage = Usage {
-            input_tokens: 1_000_000,
-            output_tokens: 200_000,
-            cached_tokens: 400_000,
-        };
-        assert!((pricing.cost(usage) - (0.6 * 3.0 + 0.4 * 0.3 + 0.2 * 15.0)).abs() < 1e-9);
-        let flat = Pricing {
-            input_per_million: 2.0,
-            ..Pricing::default()
-        };
-        assert!(
-            (flat.cost(usage) - 2.0).abs() < 1e-9,
-            "ohne Cache-Preis gilt der Eingabepreis"
-        );
-        assert_eq!(Pricing::default().cost(usage), 0.0);
-    }
-
-    #[test]
-    fn usage_adds_and_totals() {
-        let mut usage = Usage {
-            input_tokens: 1,
-            output_tokens: 2,
-            cached_tokens: 3,
-        };
-        usage.add(Usage {
-            input_tokens: 10,
-            output_tokens: u64::MAX,
-            cached_tokens: 0,
-        });
-        assert_eq!(usage.input_tokens, 11);
-        assert_eq!(usage.output_tokens, u64::MAX);
-        assert_eq!(usage.total(), u64::MAX);
-        roundtrip(&usage);
-        roundtrip(&StopReason::MaxTokens);
-    }
-}
+#[path = "message_tests.rs"]
+mod tests;

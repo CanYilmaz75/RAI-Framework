@@ -1,4 +1,5 @@
 //! Agent-Loop als Zustandsmaschine: eine reine Schrittfunktion entscheidet, ein Treiber führt aus.
+#![deny(missing_docs)]
 
 pub mod agent;
 pub mod background;

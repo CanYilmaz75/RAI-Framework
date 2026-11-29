@@ -16,13 +16,25 @@ use crate::provider::BoxError;
 pub enum StoreError {
     /// Die Position ist schon belegt oder nicht die nächste: ein anderer Schreiber besitzt die Sitzung.
     #[error("Schreibkonflikt in Sitzung {session} an Position {seq}")]
-    Conflict { session: SessionId, seq: u64 },
+    Conflict {
+        /// Betroffene Sitzung.
+        session: SessionId,
+        /// Erwartete Position.
+        seq: u64,
+    },
     /// Ein anderer Schreiber hält die Sitzung, und seine Sperre ist noch nicht abgelaufen.
     #[error("Sitzung {session} wird gerade von {owner} geführt")]
-    Locked { session: SessionId, owner: String },
+    Locked {
+        /// Betroffene Sitzung.
+        session: SessionId,
+        /// Der Halter.
+        owner: String,
+    },
     #[error("beschädigte Daten: {0}")]
+    /// Gespeicherte Daten passen nicht zum Schema oder zur Prüfsumme.
     Corrupt(String),
     #[error("Store-Fehler: {0}")]
+    /// Fehler des Backends.
     Backend(#[source] BoxError),
 }
 
