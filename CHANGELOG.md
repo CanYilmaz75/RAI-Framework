@@ -2,6 +2,24 @@
 
 ## Unveröffentlicht
 
+Wird Version 0.1.0. Das Release entsteht mit einem Tag `v0.1.0` (Workflow `release.yml`).
+
+### Vorbereitung auf 1.0
+
+- Öffentliche Schnittstelle vollständig dokumentiert; `missing_docs` ist in den Bibliotheken ein Fehler
+- Gespeichertes Event-Format als Golden-Datei festgeschrieben, Migrationstest für alte SQLite-Datenbanken
+- OpenAPI mit vollständigen Schemas, Kennungen und Fehlerantworten; Test prüft die Vollständigkeit
+- Sicherheit: `cargo deny` in der CI; die Prüfung fand elf Meldungen, behoben durch rusqlite 0.43,
+  wasmtime 51 und url 2.5.9; Zugriffsmatrix-Tests über alle Endpunkte; weitere Pfadangriffe; `SECURITY.md`
+- Schlüsselwechsel für die Verschlüsselung im Ruhezustand: `encryption_previous_key_envs`
+- Verbindungspool für PostgreSQL (`store.pool_size`); Durchsatz im Lasttest von 67 auf 251 Läufe/s
+- Lasttest mit zwei Workern (`tests/load.rs`), Live-Tests gegen echte Anbieter mit Aufzeichnung und Replay
+- Dienst: Protokoll auf stderr als Text oder JSON (`RUST_LOG`, `CAN_LOG_FORMAT`), sauberes Ende auf `SIGTERM`
+- Dokumentation: Erste Schritte, Betrieb, Stabilität; Vorlage `deploy/` mit Docker Compose
+- Release-Workflow: Binaries und Container-Image bei jedem Tag `v*`
+- Neue Abhängigkeit: `tracing-subscriber` (Ausgabe der vorhandenen `tracing`-Meldungen)
+- Geändert: rusqlite 0.43; wer im selben Programm selbst rusqlite nutzt, braucht dieselbe Version (nur eine libsqlite3 pro Programm)
+
 ### Hintergrund-Agenten, Nachrichten im Lauf, Zeitpläne, Gedächtnis
 
 - Hintergrund-Sub-Agenten mit eigener Sitzung: `BackgroundAgents` mit Tools zum Starten, Abfragen,

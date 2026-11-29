@@ -266,3 +266,19 @@ input = "Fasse zusammen."
         }
     }
 }
+
+#[cfg(test)]
+mod templates {
+    use crate::config::ServerConfig;
+
+    /// Die Vorlagen im Repository passen zum Parser.
+    #[test]
+    fn shipped_configurations_parse() {
+        let example =
+            ServerConfig::parse(include_str!("../../../can-server.example.toml")).unwrap();
+        assert!(!example.agents.is_empty());
+        let deploy = ServerConfig::parse(include_str!("../../../deploy/can-server.toml")).unwrap();
+        assert!(deploy.agents[0].memory);
+        assert!(deploy.secret_names().contains(&"CAN_STORE_KEY".to_owned()));
+    }
+}

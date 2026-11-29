@@ -1,0 +1,26 @@
+# Konfiguration für deploy/compose.yaml. Schlüssel kommen aus der Umgebung des Containers.
+listen = "0.0.0.0:8080"
+encryption_key_env = "CAN_STORE_KEY"
+
+[store]
+kind = "postgres"
+url_env = "CAN_DATABASE_URL"
+
+[[agents]]
+name = "helfer"
+model = "mein-modell"
+provider = "openai"
+api_key_env = "CAN_MODEL_KEY"
+system = "Du bist ein hilfreicher Assistent."
+tools = ["read_file", "ls", "glob", "grep", "write_todos"]
+workdir = "/home/can/arbeit"
+memory = true
+
+[[tenants]]
+name = "acme"
+max_concurrent_runs = 8
+
+[[tenants.keys]]
+key_env = "ACME_ADA_KEY"
+user = "ada"
+role = "admin"

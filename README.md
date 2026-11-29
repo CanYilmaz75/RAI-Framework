@@ -10,21 +10,25 @@ durch eine Policy.
 
 ## Stand
 
-Phase 1 bis 6 des Bauplans sind umgesetzt, dazu das Fundament für den Betrieb als Dienst und ein
-erster HTTP-Server. Phase 6 (WASM-Sandbox) und der weitere Enterprise-Ausbau sind offen; der Stand
-steht unter „Dienst“ weiter unten.
+Version 0.1: alle Phasen des Bauplans sind umgesetzt, dazu der Betrieb als Dienst für viele
+Mandanten. Was bis 1.0 stabil wird, steht in [Stabilität](docs/stabilitaet.md).
+
+- [Erste Schritte](docs/erste-schritte.md): Terminal, Bibliothek, Dienst
+- [Betrieb](docs/betrieb.md): mehrere Worker, Sicherung, Überwachung, Schlüsselwechsel, Updates
+- [Sicherheit](SECURITY.md): Lücken melden, Schutzmodell und Grenzen
+- [API-Beschreibung](crates/can-server/src/openapi.json) (OpenAPI 3.1, auch unter `/openapi.json`)
 
 | Crate | Aufgabe |
 | --- | --- |
 | `can-core` | Typen (`Message`, `Event`, `RunState`), die Traits `Provider`, `Tool`, `Store`, `Policy`, `Clock`, dazu `RuleSet` und die Schema-Prüfung. Kein Netzwerk. |
 | `can-providers` | OpenAI-kompatibel (auch Azure, Ollama und weitere), Anthropic, Gemini, Vertex AI, Bedrock; `Retry`, `Fallback`, `Recording`, `FakeProvider` |
-| `can-runtime` | Schrittfunktion `step`, Treiber, `Agent`-Builder, Limits, Abbruch, Kompaktierung, parallele Tools, `SubAgent` |
-| `can-tools` | `read_file`, `write_file`, `shell`, `http_fetch` (Feature `http`), MCP-Client (Feature `mcp`) |
-| `can-store` | `MemoryStore`, `SqliteStore` (Feature `sqlite`) und `PostgresStore` (Feature `postgres`), mit Blobs und Sitzungssperre |
+| `can-runtime` | Schrittfunktion `step`, Treiber, `Agent`-Builder, Limits, Abbruch, Kompaktierung, parallele Tools, `SubAgent`, `BackgroundAgents`, Nachrichten im Lauf |
+| `can-tools` | Dateien (`read_file`, `write_file`, `edit_file`, `ls`, `glob`, `grep`), `shell` mit Sandbox, `write_todos`, Gedächtnis, Skills, `http_fetch` (Feature `http`), MCP-Client (`mcp`), WASM-Tools (`wasm`) |
+| `can-store` | `MemoryStore`, `SqliteStore` (Feature `sqlite`) und `PostgresStore` (Feature `postgres`) mit Verbindungspool; Blobs, Sitzungssperre, Gedächtnis, Verschlüsselung, Hash-Kette |
 | `can-macros` | `#[tool]` macht aus einer `async fn` ein Tool samt JSON-Schema |
-| `can-cli` | Binary `can` mit den Befehlen `chat` und `resume` |
+| `can-cli` | Binary `can` mit `chat`, `resume`, `fork`, `inspect` und `eval` |
 | `can` | Fassade: die öffentliche API in einem Crate |
-| `can-server` | Binary `can-server`: HTTP-API, Event-Strom, Freigaben, Mandanten und Rollen, Web-Oberfläche |
+| `can-server` | Binary `can-server`: HTTP-API, Event-Strom, Freigaben, Mandanten und Rollen, Zeitpläne, Gedächtnis, Web-Oberfläche |
 
 ## Ausprobieren
 
@@ -395,7 +399,22 @@ Weitere Bausteine der Bibliothek:
 Das Skript führt `cargo fmt --check`, `cargo clippy -D warnings`, alle Tests und `cargo doc` aus.
 Kein Test ruft eine echte Modell-API auf; Provider, MCP und HTTP laufen gegen lokale Server.
 Die PostgreSQL-Tests laufen nur, wenn `CAN_TEST_POSTGRES_URL` auf eine Datenbank zeigt; in der CI
-ist das der Fall.
+ist das der Fall. Die CI prüft außerdem mit `cargo deny` bekannte Sicherheitslücken, Lizenzen
+und die Herkunft der Abhängigkeiten.
+
+Weitere Prüfungen von Hand:
+
+```bash
+CAN_LIVE="openai:gpt-5-mini,ollama:llama3.2" cargo test -p can --all-features --test live -- --nocapture
+```
+
+```bash
+CAN_LOAD_SESSIONS=2000 cargo test -p can-server --test load --release -- --ignored --nocapture
+```
+
+Die Live-Tests laufen gegen echte Anbieter; mit `CAN_LIVE_RECORD=1` werden ihre Antworten zu
+Regressionstests ohne Netz (`crates/can/tests/recordings`). Der Lasttest startet viele Sitzungen
+auf zwei Workern und prüft jedes Log.
 
 ## Lizenz
 

@@ -86,6 +86,13 @@ impl PostgresStore {
         self
     }
 
+    /// Wie [`Self::with_cipher`], mit einer vollständigen Versiegelung, etwa samt früherer
+    /// Schlüssel nach einem Schlüsselwechsel.
+    pub fn with_sealer(mut self, sealer: Sealer) -> Self {
+        self.sealer = sealer;
+        self
+    }
+
     /// Bringt das Schema auf den neuesten Stand. Eine Sperre verhindert, dass zwei startende
     /// Prozesse gleichzeitig migrieren.
     async fn migrate(client: &mut Client) -> Result<(), StoreError> {

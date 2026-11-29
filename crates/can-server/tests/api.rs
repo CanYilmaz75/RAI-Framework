@@ -186,10 +186,48 @@ async fn openapi_document_is_served_and_covers_the_routes() {
         "/v1/sessions/{id}/fork",
         "/v1/sessions/{id}/approvals/{call_id}",
         "/v1/approvals",
+        "/v1/memories",
+        "/v1/memories/{id}",
+        "/v1/schedules",
         "/healthz",
         "/metrics",
     ] {
         assert!(paths.contains_key(path), "{path} fehlt in der Beschreibung");
     }
     assert!(paths["/v1/sessions/{id}"]["delete"].is_object());
+
+    // Vollständig: jede Operation hat eine Kennung, jede Antwort mit Inhalt ein Schema, und
+    // jeder Verweis zeigt auf ein vorhandenes Schema.
+    let schemas = document["components"]["schemas"].as_object().unwrap();
+    let mut ids = std::collections::HashSet::new();
+    for (path, operations) in paths {
+        for (method, operation) in operations.as_object().unwrap() {
+            let id = operation["operationId"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{method} {path}"));
+            assert!(ids.insert(id.to_owned()), "operationId {id} doppelt");
+            for (code, response) in operation["responses"].as_object().unwrap() {
+                if code.starts_with('2') && code != "204" && !code.starts_with("202") {
+                    assert!(
+                        response["content"].is_object(),
+                        "{method} {path} {code} ohne Inhalt"
+                    );
+                }
+            }
+            if path.contains('{') {
+                assert!(
+                    operation["parameters"].is_array(),
+                    "{method} {path} ohne Parameter"
+                );
+            }
+        }
+    }
+    let text = document.to_string();
+    for reference in text.split("#/components/schemas/").skip(1) {
+        let name: String = reference
+            .chars()
+            .take_while(|c| c.is_alphanumeric())
+            .collect();
+        assert!(schemas.contains_key(&name), "Schema {name} fehlt");
+    }
 }

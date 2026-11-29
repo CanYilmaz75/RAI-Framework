@@ -37,22 +37,45 @@ async fn run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
         loop {
             let taken = runs.recover().await;
             if taken > 0 {
-                eprintln!("{taken} unterbrochene Läufe übernommen");
+                tracing::info!(taken, "unterbrochene Läufe übernommen");
             }
             tokio::time::sleep(RECOVER_EVERY).await;
         }
     });
 
     let listener = tokio::net::TcpListener::bind(&config.listen).await?;
-    eprintln!("can-server lauscht auf http://{}", listener.local_addr()?);
+    tracing::info!(address = %listener.local_addr()?, "can-server lauscht");
     let shutdown = async {
-        let _ = tokio::signal::ctrl_c().await;
-        eprintln!("Signal empfangen: keine neuen Verbindungen mehr");
+        stop_signal().await;
+        tracing::info!("Signal empfangen: keine neuen Verbindungen mehr");
     };
     axum::serve(listener, router(app))
         .with_graceful_shutdown(shutdown)
         .await?;
     Ok(())
+}
+
+/// Wartet auf `SIGINT` oder `SIGTERM`; Letzteres schicken Docker und Kubernetes beim Anhalten.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 /// Fragt die Health-Adresse ab, ohne ein weiteres Programm im Image zu brauchen.
@@ -83,6 +106,12 @@ async fn main() -> ExitCode {
             false => ExitCode::FAILURE,
         };
     }
+    let format = std::env::var("CAN_LOG_FORMAT").ok();
+    let filter = std::env::var("RUST_LOG").ok();
+    can_server::logging::init(
+        can_server::logging::LogFormat::from_setting(format.as_deref()),
+        filter.as_deref(),
+    );
     let path = first.unwrap_or_else(|| "can-server.toml".to_owned());
     match run(&path).await {
         Ok(()) => ExitCode::SUCCESS,

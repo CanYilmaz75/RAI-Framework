@@ -68,6 +68,13 @@ impl SqliteStore {
         self
     }
 
+    /// Wie [`Self::with_cipher`], mit einer vollständigen Versiegelung, etwa samt früherer
+    /// Schlüssel nach einem Schlüsselwechsel.
+    pub fn with_sealer(mut self, sealer: Sealer) -> Self {
+        self.sealer = sealer;
+        self
+    }
+
     /// Führt `work` mit der Verbindung auf einem blockierenden Thread aus.
     pub(crate) async fn with<T, F>(&self, work: F) -> Result<T, StoreError>
     where

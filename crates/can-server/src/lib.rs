@@ -7,6 +7,7 @@ mod build;
 pub mod config;
 pub mod cron;
 pub mod knowledge;
+pub mod logging;
 pub mod meta;
 pub mod metrics;
 pub mod pgmeta;
@@ -14,6 +15,7 @@ mod queue;
 pub mod runs;
 pub mod schedule;
 pub mod secrets;
+pub mod storage;
 pub mod stream;
 
 use std::sync::Arc;

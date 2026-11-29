@@ -38,6 +38,7 @@ tokio-postgres = "0.7"
 tokio-util = "0.7"
 toml = "1"
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "json", "std", "ansi"] }
 ulid = { version = "1", features = ["serde"] }
 wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std", "wat", "parallel-compilation"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p1"] }

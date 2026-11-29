@@ -35,6 +35,10 @@ can-core.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
+[[example]]
+name = "erste_schritte"
+required-features = ["providers"]
+
 [[test]]
 name = "live"
 required-features = ["providers"]

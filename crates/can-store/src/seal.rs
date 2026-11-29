@@ -64,6 +64,8 @@ impl Cipher {
 #[derive(Clone, Default)]
 pub struct Sealer {
     cipher: Option<Cipher>,
+    /// Frühere Schlüssel: nur zum Öffnen alter Daten nach einem Schlüsselwechsel.
+    previous: Vec<Cipher>,
 }
 
 impl Sealer {
@@ -71,7 +73,30 @@ impl Sealer {
     pub fn encrypted(cipher: Cipher) -> Self {
         Self {
             cipher: Some(cipher),
+            previous: Vec::new(),
         }
+    }
+
+    /// Ergänzt einen früheren Schlüssel. Neue Daten bekommen den aktuellen; alte, mit diesem
+    /// versiegelte bleiben lesbar.
+    pub fn with_previous(mut self, cipher: Cipher) -> Self {
+        self.previous.push(cipher);
+        self
+    }
+
+    /// Öffnet mit dem aktuellen Schlüssel, sonst mit einem früheren.
+    fn decrypt(&self, sealed: &str) -> Result<Vec<u8>, StoreError> {
+        let cipher = self.cipher.as_ref().ok_or_else(|| {
+            corrupt("Daten sind verschlüsselt, aber es ist kein Schlüssel gesetzt")
+        })?;
+        let first = cipher.decrypt(sealed);
+        if first.is_ok() {
+            return first;
+        }
+        self.previous
+            .iter()
+            .find_map(|old| old.decrypt(sealed).ok())
+            .map_or(first, Ok)
     }
 
     /// Text, wie er gespeichert wird.
@@ -87,10 +112,7 @@ impl Sealer {
         let Some(sealed) = stored.strip_prefix(PREFIX) else {
             return Ok(stored.to_owned());
         };
-        let cipher = self.cipher.as_ref().ok_or_else(|| {
-            corrupt("Daten sind verschlüsselt, aber es ist kein Schlüssel gesetzt")
-        })?;
-        String::from_utf8(cipher.decrypt(sealed)?)
+        String::from_utf8(self.decrypt(sealed)?)
             .map_err(|_| corrupt("entschlüsselte Daten sind kein Text"))
     }
 
@@ -105,7 +127,7 @@ impl Sealer {
     /// Gespeicherte Bytes zurück in Klartext.
     pub fn open_bytes(&self, stored: Vec<u8>) -> Result<Vec<u8>, StoreError> {
         match (&self.cipher, stored.strip_prefix(PREFIX.as_bytes())) {
-            (Some(cipher), Some(sealed)) => cipher.decrypt(&String::from_utf8_lossy(sealed)),
+            (Some(_), Some(sealed)) => self.decrypt(&String::from_utf8_lossy(sealed)),
             _ => Ok(stored),
         }
     }
@@ -197,5 +219,22 @@ mod tests {
         let mut unchained = rows;
         unchained[0].2 = None;
         assert_eq!(first_broken(unchained), Some(0));
+    }
+
+    #[test]
+    fn previous_keys_open_old_data_after_a_key_change() {
+        let old_key = KEY.replace("00", "aa");
+        let old = Sealer::encrypted(Cipher::from_hex(&old_key).unwrap());
+        let stored = old.seal("vorher").unwrap();
+        let stored_bytes = old.seal_bytes(b"blob".to_vec()).unwrap();
+        let without = Sealer::encrypted(Cipher::from_hex(KEY).unwrap());
+        assert!(without.open(&stored).is_err());
+        let rotated = without.with_previous(Cipher::from_hex(&old_key).unwrap());
+        assert_eq!(rotated.open(&stored).unwrap(), "vorher");
+        assert_eq!(rotated.open_bytes(stored_bytes).unwrap(), b"blob");
+        // Neue Daten bekommen den neuen Schlüssel: ohne den alten weiterhin lesbar.
+        let fresh = rotated.seal("nachher").unwrap();
+        let only_new = Sealer::encrypted(Cipher::from_hex(KEY).unwrap());
+        assert_eq!(only_new.open(&fresh).unwrap(), "nachher");
     }
 }

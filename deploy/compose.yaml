@@ -1,0 +1,38 @@
+# Vorlage: ein Worker mit PostgreSQL. Start:
+#   export CAN_MODEL_KEY=… ACME_ADA_KEY=$(openssl rand -hex 24) CAN_STORE_KEY=$(openssl rand -hex 32)
+#   docker compose -f deploy/compose.yaml up --build
+# Für mehrere Worker `can` mit `--scale can=3` starten; jeder bekommt seinen Rechnernamen als
+# Kennung. Davor gehört ein Proxy mit TLS.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: can
+      POSTGRES_PASSWORD: can
+      POSTGRES_DB: can
+    volumes:
+      - can-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U can"]
+      interval: 5s
+      retries: 10
+
+  can:
+    build: ..
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      CAN_DATABASE_URL: postgres://can:can@postgres:5432/can
+      CAN_MODEL_KEY: ${CAN_MODEL_KEY:?CAN_MODEL_KEY setzen}
+      ACME_ADA_KEY: ${ACME_ADA_KEY:?ACME_ADA_KEY setzen}
+      CAN_STORE_KEY: ${CAN_STORE_KEY:?CAN_STORE_KEY setzen}
+      CAN_LOG_FORMAT: json
+    volumes:
+      - ./can-server.toml:/etc/can/can-server.toml:ro
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+volumes:
+  can-data:

@@ -3,8 +3,13 @@
   "info": {
     "title": "Can",
     "version": "0.1.0",
-    "description": "HTTP-API des Agent-Dienstes. Alles unter /v1 verlangt Authorization: Bearer <schlüssel>."
+    "description": "HTTP-API des Agent-Dienstes. Alles unter /v1 verlangt `Authorization: Bearer <schlüssel>`. Die Version 1 dieser API bleibt kompatibel: neue Felder und Endpunkte kommen hinzu, bestehende ändern sich nicht."
   },
+  "security": [
+    {
+      "apiKey": []
+    }
+  ],
   "components": {
     "securitySchemes": {
       "apiKey": {
@@ -40,7 +45,8 @@
             "type": "string"
           },
           "created_at": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Millisekunden seit 1970"
           },
           "status": {
             "enum": [
@@ -55,7 +61,15 @@
               "null"
             ]
           }
-        }
+        },
+        "required": [
+          "id",
+          "tenant",
+          "user",
+          "agent",
+          "created_at",
+          "status"
+        ]
       },
       "Approval": {
         "type": "object",
@@ -69,24 +83,192 @@
           "tool": {
             "type": "string"
           },
-          "input": {}
-        }
+          "input": {
+            "description": "Argumente des Aufrufs"
+          }
+        },
+        "required": [
+          "session_id",
+          "call_id",
+          "tool",
+          "input"
+        ]
+      },
+      "Todo": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "in_progress",
+              "completed"
+            ]
+          }
+        },
+        "required": [
+          "content",
+          "status"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "run_started",
+              "model_requested",
+              "text_delta",
+              "model_responded",
+              "tool_requested",
+              "approval_needed",
+              "approval_resolved",
+              "tool_started",
+              "tool_finished",
+              "compacted",
+              "message_injected",
+              "plan_updated",
+              "tool_args_edited",
+              "run_finished"
+            ]
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "description": "Ein Event; die übrigen Felder hängen von `type` ab (siehe `crates/can-core/src/event.rs`).",
+        "additionalProperties": true
+      },
+      "Envelope": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "integer"
+          },
+          "schema": {
+            "type": "integer"
+          },
+          "event": {
+            "$ref": "#/components/schemas/Event"
+          }
+        },
+        "required": [
+          "seq",
+          "run_id",
+          "ts",
+          "schema",
+          "event"
+        ]
+      },
+      "Memory": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer"
+          },
+          "score": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "text",
+          "created_at"
+        ]
+      },
+      "Fired": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "started",
+              "elsewhere",
+              "skipped",
+              "failed"
+            ]
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "outcome"
+        ]
+      },
+      "Schedule": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "cron": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "next_run": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Fired"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "cron",
+          "agent"
+        ]
       }
     }
   },
-  "security": [
-    {
-      "apiKey": []
-    }
-  ],
   "paths": {
     "/healthz": {
       "get": {
         "summary": "Lebt der Dienst?",
+        "operationId": "healthz",
         "security": [],
         "responses": {
           "200": {
-            "description": "ok"
+            "description": "ok",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -94,10 +276,18 @@
     "/metrics": {
       "get": {
         "summary": "Kennzahlen im Prometheus-Format",
+        "operationId": "metrics",
         "security": [],
         "responses": {
           "200": {
-            "description": "Text"
+            "description": "Kennzahlen",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -105,9 +295,38 @@
     "/v1/agents": {
       "get": {
         "summary": "Namen der Agenten",
+        "operationId": "listAgents",
         "responses": {
           "200": {
-            "description": "Liste"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "agents"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -115,24 +334,130 @@
     "/v1/sessions": {
       "get": {
         "summary": "Sitzungen des Mandanten, neueste zuerst",
+        "operationId": "listSessions",
         "responses": {
           "200": {
-            "description": "Liste"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sessions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Session"
+                      }
+                    }
+                  },
+                  "required": [
+                    "sessions"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       },
       "post": {
-        "summary": "Sitzung anlegen und Lauf starten",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "schema": {
-              "type": "string"
-            },
-            "description": "Ein doppelter Aufruf mit demselben Schlüssel startet keinen zweiten Lauf."
+        "summary": "Sitzung anlegen und Lauf starten (Rolle operator)",
+        "operationId": "createSession",
+        "responses": {
+          "201": {
+            "description": "Angelegt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session_id": {
+                      "type": "string"
+                    },
+                    "created": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "session_id",
+                    "created"
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Schon mit diesem Idempotency-Key angelegt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session_id": {
+                      "type": "string"
+                    },
+                    "created": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "session_id",
+                    "created"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unbekannter Agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Kontingent erschöpft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
-        ],
+        },
         "requestBody": {
           "required": true,
           "content": {
@@ -150,57 +475,244 @@
                 "required": [
                   "agent",
                   "input"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
         },
-        "responses": {
-          "201": {
-            "description": "angelegt"
-          },
-          "200": {
-            "description": "gab es schon (Idempotenz)"
-          },
-          "403": {
-            "description": "Rolle reicht nicht"
-          },
-          "404": {
-            "description": "unbekannter Agent"
-          },
-          "429": {
-            "description": "Kontingent erschöpft"
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Gleicher Schlüssel startet keinen zweiten Lauf"
           }
-        }
+        ]
       }
     },
     "/v1/sessions/{id}": {
       "get": {
-        "summary": "Sitzung samt offenen Rückfragen",
+        "summary": "Sitzung samt offenen Rückfragen und Plan",
+        "operationId": "getSession",
         "responses": {
           "200": {
-            "description": "Sitzung"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session": {
+                      "$ref": "#/components/schemas/Session"
+                    },
+                    "running_here": {
+                      "type": "boolean"
+                    },
+                    "pending_approvals": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Approval"
+                      }
+                    },
+                    "plan": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Todo"
+                      }
+                    }
+                  },
+                  "required": [
+                    "session",
+                    "running_here",
+                    "pending_approvals",
+                    "plan"
+                  ]
+                }
+              }
+            }
           },
           "404": {
-            "description": "nicht gefunden"
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
+          }
+        ]
       },
       "delete": {
         "summary": "Sitzung samt Log löschen (Rolle admin)",
+        "operationId": "deleteSession",
         "responses": {
           "204": {
-            "description": "gelöscht"
+            "description": "Gelöscht"
+          },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "409": {
-            "description": "Lauf noch unterwegs"
+            "description": "Ein Lauf ist unterwegs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
+          }
+        ]
       }
     },
     "/v1/sessions/{id}/messages": {
       "post": {
-        "summary": "Nächste Nachricht in derselben Sitzung",
+        "summary": "Nächste Nachricht (Rolle operator)",
+        "operationId": "postMessage",
+        "responses": {
+          "202": {
+            "description": "Angenommen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "delivery": {
+                      "enum": [
+                        "started",
+                        "queued",
+                        "injected",
+                        "interrupting"
+                      ]
+                    },
+                    "queued": {
+                      "type": "integer",
+                      "description": "Wartende Nachrichten"
+                    }
+                  },
+                  "required": [
+                    "delivery",
+                    "queued"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ein Lauf ist unterwegs (mode reject)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Kontingent erschöpft",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
         "requestBody": {
           "required": true,
           "content": {
@@ -218,104 +730,435 @@
                       "inject",
                       "interrupt"
                     ],
-                    "description": "Was geschieht, wenn schon ein Lauf unterwegs ist: ablehnen (Vorgabe), einreihen, in den Lauf schieben oder ihn abbrechen und neu beginnen."
+                    "default": "reject",
+                    "description": "Was geschieht, wenn schon ein Lauf unterwegs ist"
                   }
                 },
                 "required": [
                   "input"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
         },
-        "responses": {
-          "202": {
-            "description": "delivery: started, queued, injected oder interrupting"
-          },
-          "409": {
-            "description": "Lauf noch unterwegs (mode reject)"
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
           }
-        }
+        ]
       }
     },
     "/v1/sessions/{id}/events": {
       "get": {
         "summary": "Event-Strom (Server-Sent Events)",
+        "operationId": "streamEvents",
+        "responses": {
+          "200": {
+            "description": "Strom; jedes `data:` ist ein Envelope, `id:` seine Position",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
         "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
+          },
           {
             "name": "after",
             "in": "query",
+            "required": false,
             "schema": {
               "type": "integer"
             },
-            "description": "Nur Events nach dieser Position; alternativ der Header Last-Event-ID."
+            "description": "Nur Events nach dieser Position"
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
-        ],
-        "responses": {
-          "200": {
-            "description": "text/event-stream"
-          }
-        }
+        ]
       }
     },
     "/v1/sessions/{id}/log": {
       "get": {
-        "summary": "Gespeicherte Events als JSON",
+        "summary": "Gespeicherte Events",
+        "operationId": "getLog",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Envelope"
+                      }
+                    }
+                  },
+                  "required": [
+                    "events"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
         "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
+          },
           {
             "name": "after",
             "in": "query",
+            "required": false,
             "schema": {
               "type": "integer"
             }
           }
-        ],
-        "responses": {
-          "200": {
-            "description": "Events"
-          }
-        }
+        ]
       }
     },
     "/v1/sessions/{id}/verify": {
       "get": {
         "summary": "Hash-Kette des Logs prüfen (Rolle admin)",
+        "operationId": "verifyLog",
         "responses": {
           "200": {
-            "description": "intact und first_broken_seq"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "intact": {
+                      "type": "boolean"
+                    },
+                    "first_broken_seq": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "intact",
+                    "first_broken_seq"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
+          }
+        ]
       }
     },
     "/v1/sessions/{id}/cancel": {
       "post": {
-        "summary": "Lauf abbrechen",
+        "summary": "Lauf abbrechen (Rolle operator)",
+        "operationId": "cancelRun",
         "responses": {
           "202": {
             "description": "Abbruch angefordert"
           },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "kein Lauf unterwegs"
+            "description": "Kein Lauf unterwegs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
+          }
+        ]
       }
     },
     "/v1/sessions/{id}/resume": {
       "post": {
-        "summary": "Unterbrochenen Lauf fortsetzen",
+        "summary": "Unterbrochenen Lauf fortsetzen (Rolle operator)",
+        "operationId": "resumeRun",
         "responses": {
           "202": {
-            "description": "fortgesetzt"
+            "description": "Läuft wieder"
+          },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "409": {
-            "description": "nichts fortzusetzen"
+            "description": "Nichts fortzusetzen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
+          }
+        ]
       }
     },
     "/v1/sessions/{id}/fork": {
       "post": {
-        "summary": "Sitzung verzweigen: eine neue übernimmt den Verlauf bis zur Position at",
+        "summary": "Sitzung ab Position `at` verzweigen (Rolle operator)",
+        "operationId": "forkSession",
+        "responses": {
+          "201": {
+            "description": "Neue Sitzung",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "session_id": {
+                      "type": "string"
+                    },
+                    "forked_from": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "session_id",
+                    "forked_from",
+                    "at"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nichts zu verzweigen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
         "requestBody": {
           "required": true,
           "content": {
@@ -329,24 +1172,84 @@
                 },
                 "required": [
                   "at"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
         },
-        "responses": {
-          "201": {
-            "description": "session_id des Zweigs"
-          },
-          "400": {
-            "description": "nichts zu verzweigen"
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
           }
-        }
+        ]
       }
     },
     "/v1/sessions/{id}/approvals/{call_id}": {
       "post": {
-        "summary": "Rückfrage beantworten",
+        "summary": "Rückfrage beantworten (Rolle operator)",
+        "operationId": "resolveApproval",
+        "responses": {
+          "204": {
+            "description": "Entschieden"
+          },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Keine solche Rückfrage",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ungültige Entscheidung oder Argumente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`ask` ist keine Antwort, oder `input` ohne `allow`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
         "requestBody": {
           "required": true,
           "content": {
@@ -361,43 +1264,114 @@
                     ]
                   },
                   "input": {
-                    "type": "object",
-                    "description": "Nur mit allow: Argumente, mit denen das Tool statt denen des Modells läuft."
+                    "description": "Nur mit allow: geänderte Argumente"
                   }
                 },
                 "required": [
                   "decision"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
         },
-        "responses": {
-          "204": {
-            "description": "beantwortet"
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Kennung der Sitzung"
           },
-          "422": {
-            "description": "geänderte Argumente passen nicht zum Tool"
-          },
-          "404": {
-            "description": "nicht (mehr) offen"
+          {
+            "name": "call_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
-        }
+        ]
       }
     },
     "/v1/approvals": {
       "get": {
         "summary": "Offene Rückfragen des Mandanten",
+        "operationId": "listApprovals",
         "responses": {
           "200": {
-            "description": "Liste"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "approvals": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Approval"
+                      }
+                    }
+                  },
+                  "required": [
+                    "approvals"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
     },
     "/v1/memories": {
       "get": {
-        "summary": "Gedächtnis des Mandanten auflisten oder durchsuchen",
+        "summary": "Gedächtnis auflisten oder durchsuchen",
+        "operationId": "listMemories",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "memories": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Memory"
+                      }
+                    }
+                  },
+                  "required": [
+                    "memories"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
         "parameters": [
           {
             "name": "query",
@@ -415,42 +1389,82 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 100,
+              "default": 20
             }
           }
-        ],
-        "responses": {
-          "200": {
-            "description": "Einträge mit id, text, created_at und score"
-          }
-        }
+        ]
       },
       "post": {
         "summary": "Eintrag ergänzen (Rolle operator)",
+        "operationId": "addMemory",
+        "responses": {
+          "201": {
+            "description": "Gespeichert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Leerer Text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "text"
-                ],
                 "properties": {
                   "text": {
                     "type": "string"
                   }
-                }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
               }
             }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Kennung des Eintrags"
-          },
-          "403": {
-            "description": "Rolle zu niedrig"
           }
         }
       }
@@ -458,6 +1472,42 @@
     "/v1/memories/{id}": {
       "delete": {
         "summary": "Eintrag löschen (Rolle operator)",
+        "operationId": "deleteMemory",
+        "responses": {
+          "204": {
+            "description": "Gelöscht"
+          },
+          "403": {
+            "description": "Rolle zu niedrig",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
         "parameters": [
           {
             "name": "id",
@@ -467,23 +1517,44 @@
               "type": "string"
             }
           }
-        ],
-        "responses": {
-          "204": {
-            "description": "Gelöscht"
-          },
-          "404": {
-            "description": "Nicht gefunden"
-          }
-        }
+        ]
       }
     },
     "/v1/schedules": {
       "get": {
-        "summary": "Zeitpläne des Mandanten mit nächster und letzter Ausführung",
+        "summary": "Zeitpläne mit nächster und letzter Ausführung",
+        "operationId": "listSchedules",
         "responses": {
           "200": {
-            "description": "Liste"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "schedules": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Schedule"
+                      }
+                    }
+                  },
+                  "required": [
+                    "schedules"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Kein gültiger Schlüssel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }

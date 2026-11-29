@@ -5,17 +5,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use can_core::{Decision, InMemoryBank, MemoryBank, MemoryStore, Pricing, Rule, Store};
+use can_core::{Decision, MemoryBank, Pricing, Rule, Store};
 use can_runtime::Agent;
-use can_store::{Cipher, PostgresStore, SqliteStore};
 use can_tools::Sandbox;
 use serde::Deserialize;
 
 use crate::auth::{Directory, Quota, Role};
-use crate::meta::{MemoryDirectory, SessionDirectory};
-use crate::pgmeta::PostgresDirectory;
 use crate::schedule::ScheduleConfig;
 use crate::secrets::SecretSource;
+pub use crate::storage::Storage;
 
 /// Fehler beim Lesen oder Anwenden der Konfiguration.
 #[derive(Debug, thiserror::Error)]
@@ -38,6 +36,10 @@ pub struct ServerConfig {
     pub store: StoreConfig,
     /// Variable mit dem Schlüssel (64 Hex-Zeichen) für die Verschlüsselung im Ruhezustand.
     pub encryption_key_env: Option<String>,
+    /// Variablen mit früheren Schlüsseln: Nach einem Schlüsselwechsel bleiben alte Daten damit
+    /// lesbar, neue bekommen den aktuellen.
+    #[serde(default)]
+    pub encryption_previous_key_envs: Vec<String>,
     /// Woher die genannten Secrets kommen.
     #[serde(default)]
     pub secrets: SecretSource,
@@ -260,6 +262,7 @@ impl ServerConfig {
     /// Namen aller Secrets, die diese Konfiguration nennt.
     pub fn secret_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self.encryption_key_env.iter().cloned().collect();
+        names.extend(self.encryption_previous_key_envs.iter().cloned());
         if let StoreConfig::Postgres { url_env, .. } = &self.store {
             names.push(url_env.clone());
         }
@@ -298,63 +301,6 @@ impl ServerConfig {
         names
     }
 
-    /// Öffnet Event-Store, Sitzungsverzeichnis und Gedächtnis; das Gedächtnis liegt im selben
-    /// Backend wie die Events und wird genauso verschlüsselt.
-    pub async fn open_store(
-        &self,
-        lookup: impl Fn(&str) -> Option<String>,
-    ) -> Result<Storage, ConfigError> {
-        let cipher = match &self.encryption_key_env {
-            Some(variable) => {
-                let key = lookup(variable)
-                    .ok_or_else(|| invalid(format!("Variable {variable} fehlt")))?;
-                Some(Cipher::from_hex(&key).map_err(invalid)?)
-            }
-            None => None,
-        };
-        Ok(match &self.store {
-            StoreConfig::Memory => Storage {
-                store: Arc::new(MemoryStore::new()),
-                sessions: Arc::new(MemoryDirectory::new()),
-                memory: Arc::new(InMemoryBank::new()),
-            },
-            StoreConfig::Sqlite { path } => {
-                let store = SqliteStore::open(path).map_err(invalid)?;
-                let store = match cipher {
-                    Some(cipher) => store.with_cipher(cipher),
-                    None => store,
-                };
-                let store = Arc::new(store);
-                Storage {
-                    store: store.clone(),
-                    sessions: Arc::new(MemoryDirectory::new()),
-                    memory: store,
-                }
-            }
-            StoreConfig::Postgres { url_env, pool_size } => {
-                let size = pool_size.unwrap_or(can_store::pool::DEFAULT_POOL_SIZE);
-                let url =
-                    lookup(url_env).ok_or_else(|| invalid(format!("Variable {url_env} fehlt")))?;
-                let store = PostgresStore::connect_with(&url, size)
-                    .await
-                    .map_err(invalid)?;
-                let store = match cipher {
-                    Some(cipher) => store.with_cipher(cipher),
-                    None => store,
-                };
-                let sessions = PostgresDirectory::connect_with(&url, size)
-                    .await
-                    .map_err(invalid)?;
-                let store = Arc::new(store);
-                Storage {
-                    store: store.clone(),
-                    sessions: Arc::new(sessions),
-                    memory: store,
-                }
-            }
-        })
-    }
-
     /// Baut alle Agenten auf dem gegebenen Store.
     pub async fn agents(
         &self,
@@ -376,13 +322,6 @@ impl ServerConfig {
         }
         Ok(agents)
     }
-}
-
-/// Was `open_store` öffnet.
-pub struct Storage {
-    pub store: Arc<dyn Store>,
-    pub sessions: Arc<dyn SessionDirectory>,
-    pub memory: Arc<dyn MemoryBank>,
 }
 
 #[cfg(test)]
