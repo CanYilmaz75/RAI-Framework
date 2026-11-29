@@ -1,0 +1,29 @@
+name: Live-Tests
+
+# Nur von Hand: kostet Geld bei den Anbietern. Schlüssel als Repository-Secrets hinterlegen.
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Anbieter und Modelle, etwa openai:gpt-5-mini,anthropic:claude-haiku-5-5"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    env:
+      CAN_LIVE: ${{ inputs.targets }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p can --all-features --test live live_providers -- --nocapture
