@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use can_core::{Decision, MemoryStore, Pricing, Rule, Store};
+use can_core::{Decision, InMemoryBank, MemoryBank, MemoryStore, Pricing, Rule, Store};
 use can_runtime::Agent;
 use can_store::{Cipher, PostgresStore, SqliteStore};
 use can_tools::Sandbox;
@@ -14,6 +14,7 @@ use serde::Deserialize;
 use crate::auth::{Directory, Quota, Role};
 use crate::meta::{MemoryDirectory, SessionDirectory};
 use crate::pgmeta::PostgresDirectory;
+use crate::schedule::ScheduleConfig;
 use crate::secrets::SecretSource;
 
 /// Fehler beim Lesen oder Anwenden der Konfiguration.
@@ -44,6 +45,9 @@ pub struct ServerConfig {
     pub agents: Vec<AgentConfig>,
     #[serde(default)]
     pub tenants: Vec<TenantConfig>,
+    /// Geplante Läufe.
+    #[serde(default)]
+    pub schedules: Vec<ScheduleConfig>,
 }
 
 fn default_listen() -> String {
@@ -73,6 +77,18 @@ pub struct AgentConfig {
     pub provider: String,
     pub base_url: Option<String>,
     pub api_key_env: Option<String>,
+    /// AWS-Region für `bedrock`.
+    pub region: Option<String>,
+    /// Google-Cloud-Projekt und -Region für `vertex` und `vertex_anthropic`.
+    pub project: Option<String>,
+    pub location: Option<String>,
+    /// Deployment und API-Version für `azure`.
+    pub deployment: Option<String>,
+    pub api_version: Option<String>,
+    /// Zugangstoken für Vertex: Variable oder Programm, das es ausgibt.
+    pub token_env: Option<String>,
+    #[serde(default)]
+    pub token_command: Vec<String>,
     /// Aus `read_file`, `write_file`, `edit_file`, `ls`, `glob`, `grep`, `write_todos`, `shell`,
     /// `http_fetch`.
     #[serde(default)]
@@ -88,6 +104,9 @@ pub struct AgentConfig {
     pub timeout_secs: Option<u64>,
     /// Datei, deren Inhalt als Gedächtnis immer im System-Prompt steht.
     pub memory_file: Option<PathBuf>,
+    /// Tools `remember`, `recall` und `forget` für das durchsuchbare Gedächtnis des Mandanten.
+    #[serde(default)]
+    pub memory: bool,
     /// Ordner mit Skills (`<name>/SKILL.md`); das Modell lädt sie bei Bedarf.
     pub skills_dir: Option<PathBuf>,
     /// Preise des Modells je Million Token, für Kosten und Kostenbudget.
@@ -108,6 +127,16 @@ pub struct AgentConfig {
     /// MCP-Server dieses Agenten.
     #[serde(default)]
     pub mcp: BTreeMap<String, McpServerConfig>,
+    /// Tools als WebAssembly-Module, jedes mit eigenen Freigaben.
+    #[serde(default)]
+    pub wasm_tools: Vec<can_tools::WasmToolConfig>,
+    /// Weiter oben definierte Agenten, die dieser als Tool aufruft und auf deren Antwort er wartet.
+    #[serde(default)]
+    pub subagents: Vec<String>,
+    /// Weiter oben definierte Agenten, die dieser im Hintergrund arbeiten lässt; je fünf Tools
+    /// `<name>__start`, `__check`, `__message`, `__cancel`, `__list`.
+    #[serde(default)]
+    pub background_agents: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -156,12 +185,10 @@ impl ServerConfig {
             if !names.insert(&agent.name) {
                 return Err(invalid(format!("Agent {} doppelt", agent.name)));
             }
-            if !matches!(agent.provider.as_str(), "" | "openai" | "anthropic") {
-                return Err(invalid(format!(
-                    "Agent {}: unbekannter Provider {}",
-                    agent.name, agent.provider
-                )));
-            }
+            agent
+                .provider_settings()
+                .validate()
+                .map_err(|error| invalid(format!("Agent {}: {error}", agent.name)))?;
             for tool in &agent.tools {
                 if !matches!(
                     tool.as_str(),
@@ -182,6 +209,7 @@ impl ServerConfig {
                 }
             }
         }
+        crate::schedule::validate(&config)?;
         Ok(config)
     }
 
@@ -231,7 +259,13 @@ impl ServerConfig {
             names.push(url_env.clone());
         }
         for agent in &self.agents {
-            names.extend(agent.api_key_env.iter().cloned());
+            names.extend(agent.provider_settings().secret_names());
+            names.extend(
+                agent
+                    .wasm_tools
+                    .iter()
+                    .flat_map(|tool| tool.secrets.iter().cloned()),
+            );
             names.extend(
                 agent
                     .mcp
@@ -259,11 +293,12 @@ impl ServerConfig {
         names
     }
 
-    /// Öffnet Event-Store und Sitzungsverzeichnis.
+    /// Öffnet Event-Store, Sitzungsverzeichnis und Gedächtnis; das Gedächtnis liegt im selben
+    /// Backend wie die Events und wird genauso verschlüsselt.
     pub async fn open_store(
         &self,
         lookup: impl Fn(&str) -> Option<String>,
-    ) -> Result<(Arc<dyn Store>, Arc<dyn SessionDirectory>), ConfigError> {
+    ) -> Result<Storage, ConfigError> {
         let cipher = match &self.encryption_key_env {
             Some(variable) => {
                 let key = lookup(variable)
@@ -273,17 +308,23 @@ impl ServerConfig {
             None => None,
         };
         Ok(match &self.store {
-            StoreConfig::Memory => (
-                Arc::new(MemoryStore::new()),
-                Arc::new(MemoryDirectory::new()),
-            ),
+            StoreConfig::Memory => Storage {
+                store: Arc::new(MemoryStore::new()),
+                sessions: Arc::new(MemoryDirectory::new()),
+                memory: Arc::new(InMemoryBank::new()),
+            },
             StoreConfig::Sqlite { path } => {
                 let store = SqliteStore::open(path).map_err(invalid)?;
                 let store = match cipher {
                     Some(cipher) => store.with_cipher(cipher),
                     None => store,
                 };
-                (Arc::new(store), Arc::new(MemoryDirectory::new()))
+                let store = Arc::new(store);
+                Storage {
+                    store: store.clone(),
+                    sessions: Arc::new(MemoryDirectory::new()),
+                    memory: store,
+                }
             }
             StoreConfig::Postgres { url_env } => {
                 let url =
@@ -294,7 +335,12 @@ impl ServerConfig {
                     None => store,
                 };
                 let sessions = PostgresDirectory::connect(&url).await.map_err(invalid)?;
-                (Arc::new(store), Arc::new(sessions))
+                let store = Arc::new(store);
+                Storage {
+                    store: store.clone(),
+                    sessions: Arc::new(sessions),
+                    memory: store,
+                }
             }
         })
     }
@@ -303,6 +349,7 @@ impl ServerConfig {
     pub async fn agents(
         &self,
         store: &Arc<dyn Store>,
+        memory: &Arc<dyn MemoryBank>,
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Result<HashMap<String, Agent>, ConfigError> {
         let worker = self
@@ -312,11 +359,20 @@ impl ServerConfig {
             .unwrap_or_else(|| "can-server".to_owned());
         let mut agents = HashMap::new();
         for config in &self.agents {
-            let agent = config.build(store.clone(), &worker, &lookup).await?;
+            let agent = config
+                .build(store.clone(), memory, &worker, &lookup, &agents)
+                .await?;
             agents.insert(config.name.clone(), agent);
         }
         Ok(agents)
     }
+}
+
+/// Was `open_store` öffnet.
+pub struct Storage {
+    pub store: Arc<dyn Store>,
+    pub sessions: Arc<dyn SessionDirectory>,
+    pub memory: Arc<dyn MemoryBank>,
 }
 
 #[cfg(test)]

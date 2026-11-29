@@ -1,7 +1,8 @@
 # Can
 
 Can ist ein eigenständiges AI-Agent-Framework in Rust: ein Cargo-Workspace ohne fremde
-Agent-Frameworks.
+Agent-Frameworks. Es ist für alle drei Einsatzarten gedacht: als Terminal-Werkzeug (`can`), als
+Dienst für viele Nutzer (`can-server`) und eingebettet in andere Programme (Crate `can`).
 
 Der Kern ist eine reine Schrittfunktion ohne Ein- und Ausgabe. Alles, was in einem Lauf passiert,
 ist ein Event; der Zustand entsteht nur durch Falten der Event-Folge. Jeder Tool-Aufruf läuft
@@ -9,14 +10,14 @@ durch eine Policy.
 
 ## Stand
 
-Phase 1 bis 5 des Bauplans sind umgesetzt, dazu das Fundament für den Betrieb als Dienst und ein
+Phase 1 bis 6 des Bauplans sind umgesetzt, dazu das Fundament für den Betrieb als Dienst und ein
 erster HTTP-Server. Phase 6 (WASM-Sandbox) und der weitere Enterprise-Ausbau sind offen; der Stand
 steht unter „Dienst“ weiter unten.
 
 | Crate | Aufgabe |
 | --- | --- |
 | `can-core` | Typen (`Message`, `Event`, `RunState`), die Traits `Provider`, `Tool`, `Store`, `Policy`, `Clock`, dazu `RuleSet` und die Schema-Prüfung. Kein Netzwerk. |
-| `can-providers` | OpenAI-kompatibler Provider (Feature `openai`), Anthropic (Feature `anthropic`), `Retry`, `Recording`, `FakeProvider` |
+| `can-providers` | OpenAI-kompatibel (auch Azure, Ollama und weitere), Anthropic, Gemini, Vertex AI, Bedrock; `Retry`, `Fallback`, `Recording`, `FakeProvider` |
 | `can-runtime` | Schrittfunktion `step`, Treiber, `Agent`-Builder, Limits, Abbruch, Kompaktierung, parallele Tools, `SubAgent` |
 | `can-tools` | `read_file`, `write_file`, `shell`, `http_fetch` (Feature `http`), MCP-Client (Feature `mcp`) |
 | `can-store` | `MemoryStore`, `SqliteStore` (Feature `sqlite`) und `PostgresStore` (Feature `postgres`), mit Blobs und Sitzungssperre |
@@ -83,6 +84,8 @@ Health-Check unter `/healthz`. Alles unter `/v1` verlangt `Authorization: Bearer
 | `GET /v1/sessions/{id}/events` | Event-Strom (SSE); mit `?after=` oder `Last-Event-ID` ab einer Position |
 | `GET /v1/sessions/{id}/log` | gespeicherte Events als JSON |
 | `GET /v1/approvals` | offene Rückfragen des Mandanten |
+| `GET /v1/memories?query=` | Gedächtnis des Mandanten durchsuchen; `POST` ergänzt, `DELETE /v1/memories/{id}` löscht |
+| `GET /v1/schedules` | Zeitpläne des Mandanten mit nächster und letzter Ausführung |
 | `DELETE /v1/sessions/{id}` | Sitzung samt Log löschen (Rolle `admin`) |
 | `POST /v1/sessions/{id}/fork` | Sitzung ab einer Position verzweigen |
 | `GET /openapi.json` | Beschreibung der API |
@@ -96,6 +99,18 @@ Health-Check unter `/healthz`. Alles unter `/v1` verlangt `Authorization: Bearer
 - **Mehrere Worker:** Mit PostgreSQL teilen sich Worker Store und Sitzungsverzeichnis. Fällt einer aus,
   übernimmt ein anderer dessen Läufe, sobald die Sitzungssperre abgelaufen ist (30 Sekunden).
 - **Container:** Das `Dockerfile` baut ein Image mit `can-server` und `can`.
+- **Nachrichten während eines Laufs:** `POST /v1/sessions/{id}/messages` nimmt `mode` an:
+  `reject` (Vorgabe, 409), `queue` (startet nach dem laufenden Lauf), `inject` (geht vor der
+  nächsten Modellanfrage in den laufenden Lauf) oder `interrupt` (bricht ab und beginnt neu).
+- **Gedächtnis:** Mit `memory = true` bekommt ein Agent die Tools `remember`, `recall` und
+  `forget`. Einträge liegen im Store (verschlüsselt wie die Events) und gehören dem Mandanten;
+  die Suche gewichtet Stichworte nach TF-IDF.
+- **Zeitpläne:** `[[schedules]]` startet Läufe nach einem Cron-Ausdruck (fünf Felder, UTC, oder
+  `@daily` usw.), jede Auslösung in einer neuen Sitzung. Bei mehreren Workern startet nur einer;
+  verpasste Zeitpunkte werden nicht nachgeholt.
+- **Hintergrund-Agenten:** `background_agents = ["recherche"]` gibt einem Agenten Tools, mit denen
+  er einen weiter oben definierten Agenten in eigener Sitzung starten, nach dem Stand fragen, ihm
+  Nachrichten schicken und ihn abbrechen kann; `subagents` wartet dagegen auf die Antwort.
 
 ### Isolation und Sicherheit
 
@@ -118,6 +133,26 @@ Was dem Dienst noch fehlt: Anmeldung über SSO, ein Netzwerk-Proxy für ausgehen
 ein Schlüssel pro Mandant, TLS zur Datenbank und ein Verbindungspool. Token- und Kostenbudget zählen pro
 Prozess und beginnt nach einem Neustart bei null. Die Docker-Sandbox ist geschrieben, aber
 mangels Docker in der Entwicklungsumgebung nicht ausgeführt worden.
+
+## Anbieter
+
+| `kind` | Anbieter | Was zusätzlich nötig ist |
+| --- | --- | --- |
+| `openai` (Vorgabe) | OpenAI oder jede kompatible Adresse über `base_url` | `OPENAI_API_KEY` |
+| `anthropic` | Anthropic API | `ANTHROPIC_API_KEY` |
+| `azure` | Azure OpenAI | `base_url`, `deployment`, `AZURE_OPENAI_API_KEY` |
+| `gemini` | Gemini API | `GEMINI_API_KEY` |
+| `vertex` | Gemini auf Vertex AI | `project`, `location`; Token aus `GOOGLE_CLOUD_ACCESS_TOKEN` oder `gcloud auth print-access-token` |
+| `vertex_anthropic` | Claude auf Vertex AI | wie `vertex` |
+| `bedrock` | Amazon Bedrock (Converse-API) | `region`, Bedrock-API-Schlüssel in `AWS_BEARER_TOKEN_BEDROCK` |
+| `ollama`, `openrouter`, `groq`, `mistral`, `deepseek`, `xai`, `together`, `fireworks`, `perplexity` | OpenAI-kompatible Anbieter mit fester Adresse | der Schlüssel des Anbieters, etwa `GROQ_API_KEY`; Ollama braucht keinen |
+
+```bash
+cargo run -p can-cli -- chat --provider groq --model llama-3.3-70b-versatile "Hallo"
+```
+
+Bedrock liefert die Antwort am Stück statt gestreamt. Gemini-Modelle senden zu Tool-Aufrufen eine
+Signatur, die Can bei der nächsten Anfrage unverändert zurückgibt.
 
 ## Konfigurationsdatei
 
@@ -183,6 +218,12 @@ let agent = Agent::builder()
     .tool(SubAgent::new("experte", "Recherchiert im Projekt.", expert))
     .build()?;
 ```
+
+`BackgroundAgents::new("recherche", "…", expert).tools()` liefert stattdessen fünf Tools
+(`recherche__start`, `__check`, `__message`, `__cancel`, `__list`): Der Agent arbeitet in eigener
+Sitzung weiter, während der aufrufende Lauf fortfährt. Aufgaben leben im Prozess; ihre Sitzungen
+bleiben im Store. Mit `Run::inject` kommt eine Nachricht in einen laufenden Lauf, ohne ihn
+abzubrechen.
 
 ## Speichern, Fortsetzen, Replay
 
@@ -273,7 +314,8 @@ Die CLI bringt dafür diese Tools mit; im Dienst wählt man sie pro Agent in der
 | `write_todos` | Plan mit Aufgaben und Stand; jede Änderung steht als Event `PlanUpdated` im Log |
 | `load_skill` | lädt die Anleitung eines Skills |
 
-- **Gedächtnis:** Liegt im Arbeitsverzeichnis eine `AGENTS.md`, steht ihr Inhalt immer im System-Prompt.
+- **Projektwissen:** Liegt im Arbeitsverzeichnis eine `AGENTS.md`, steht ihr Inhalt immer im System-Prompt.
+  Mit `memory = true` in `can.toml` kommen die Tools `remember`, `recall` und `forget` dazu (dauerhaft mit `db`).
 - **Skills:** Ordner unter `.can/skills/<name>/` mit einer `SKILL.md`, deren Kopf `name` und
   `description` nennt. In den Prompt kommen nur diese beiden Angaben; den vollen Text holt das
   Modell bei Bedarf.
@@ -282,6 +324,42 @@ Die CLI bringt dafür diese Tools mit; im Dienst wählt man sie pro Agent in der
   festgehalten, und das Modell erfährt, dass sie geändert wurden.
 - **Verzweigen:** `can fork <kennung> --at <position>` legt eine neue Sitzung an, die den Verlauf
   bis zu dieser Position übernimmt. Die Positionen zeigt `can inspect`.
+
+## WASM-Tools
+
+Ein Tool kann ein WebAssembly-Modul sein (WASI Preview 1). Es bekommt die Argumente als JSON auf der
+Standardeingabe und schreibt sein Ergebnis auf die Standardausgabe. Es sieht nur, was freigegeben
+ist:
+
+| Freigabe | Wirkung |
+| --- | --- |
+| `files` | `none` (Vorgabe), `read` oder `read_write`; das Arbeitsverzeichnis erscheint als `/work` |
+| `network_hosts` | Hosts für die Host-Funktion `can.http_get`; ohne Eintrag kein Netzwerk. Private Adressen bleiben gesperrt. |
+| `secrets` | Schlüssel, die das Modul als Umgebungsvariablen sieht; sonst sieht es keine Umgebung |
+| `memory_mb`, `fuel_millions` | Speichergrenze und Rechenbudget |
+
+```toml
+[[wasm_tools]]
+name = "demo"
+description = "Beispiel-Tool"
+module = "wasm/demo-tool/target/wasm32-wasip1/release/can-demo-tool.wasm"
+effect = "read_only"
+files = "read"
+```
+
+Ein Beispiel samt Anleitung liegt unter [`wasm/demo-tool`](wasm/demo-tool):
+
+```bash
+rustup target add wasm32-wasip1
+```
+
+```bash
+cargo build --release --target wasm32-wasip1 --manifest-path wasm/demo-tool/Cargo.toml
+```
+
+WASI Preview 1 kennt keine Netzwerkverbindungen; Abrufe gehen nur über `can.http_get`, und die
+prüft jede Adresse samt Weiterleitungen. Ein abgebrochener Lauf wartet nicht auf das Modul; das
+Modul selbst endet spätestens, wenn sein Rechenbudget verbraucht ist.
 
 ## Werkzeuge für den Betrieb
 
@@ -318,3 +396,7 @@ Das Skript führt `cargo fmt --check`, `cargo clippy -D warnings`, alle Tests un
 Kein Test ruft eine echte Modell-API auf; Provider, MCP und HTTP laufen gegen lokale Server.
 Die PostgreSQL-Tests laufen nur, wenn `CAN_TEST_POSTGRES_URL` auf eine Datenbank zeigt; in der CI
 ist das der Fall.
+
+## Lizenz
+
+MIT, siehe [`LICENSE`](LICENSE).

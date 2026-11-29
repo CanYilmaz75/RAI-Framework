@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use can_runtime::SystemClock;
-use can_server::{App, RunManager, ServerConfig, router};
+use can_server::{App, RunManager, Schedules, ServerConfig, router};
 
 /// So oft sucht ein Worker nach Läufen, deren Besitzer ausgefallen ist.
 const RECOVER_EVERY: Duration = Duration::from_secs(15);
@@ -16,8 +16,9 @@ async fn run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let secrets = config.secrets.resolve(&config.secret_names()).await?;
     let lookup = |name: &str| secrets.get(name).cloned();
     let directory = config.directory(lookup)?;
-    let (store, sessions) = config.open_store(lookup).await?;
-    let agents = config.agents(&store, lookup).await?;
+    let storage = config.open_store(lookup).await?;
+    let (store, sessions) = (storage.store, storage.sessions);
+    let agents = config.agents(&store, &storage.memory, lookup).await?;
     if agents.is_empty() {
         return Err("Die Konfiguration enthält keinen Agenten.".into());
     }
@@ -26,7 +27,10 @@ async fn run(path: &str) -> Result<(), Box<dyn std::error::Error>> {
         runs: runs.clone(),
         directory,
         clock: Arc::new(SystemClock),
+        memory: storage.memory,
+        schedules: Arc::new(Schedules::new(config.schedules.clone())),
     });
+    tokio::spawn(can_server::schedule::run(app.clone()));
 
     // Unterbrochene Läufe übernehmen: gleich beim Start und danach regelmäßig.
     tokio::spawn(async move {

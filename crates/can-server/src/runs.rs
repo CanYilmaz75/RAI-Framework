@@ -1,6 +1,6 @@
 //! Verwaltung der laufenden Läufe: starten, fortsetzen, Events verteilen, Freigaben sammeln.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use can_core::{
@@ -9,10 +9,11 @@ use can_core::{
 };
 use can_runtime::{Agent, Run, RunController, RunError};
 use serde::Serialize;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc};
 
 use crate::meta::{SessionDirectory, SessionMeta, SessionStatus};
 use crate::metrics::Metrics;
+pub use crate::queue::{Delivery, MessageMode};
 
 /// Eine offene Rückfrage.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -27,7 +28,7 @@ pub struct PendingApproval {
 pub struct Live {
     pub tenant: String,
     events: broadcast::Sender<Envelope>,
-    controller: RunController,
+    pub(crate) controller: RunController,
     approvals: Mutex<HashMap<CallId, ToolCall>>,
 }
 
@@ -49,6 +50,10 @@ pub struct RunManager {
     /// Adresse je Mandant, die nach jedem Lauf benachrichtigt wird.
     pub webhooks: HashMap<String, String>,
     live: Mutex<HashMap<SessionId, Arc<Live>>>,
+    /// Startet Läufe für eingereihte Nachrichten.
+    restart: mpsc::UnboundedSender<(SessionMeta, Message)>,
+    /// Nachrichten, die auf das Ende des laufenden Laufs ihrer Sitzung warten.
+    pub(crate) queued: Mutex<HashMap<SessionId, VecDeque<Message>>>,
 }
 
 fn reason_label(reason: &FinishReason) -> &'static str {
@@ -77,7 +82,8 @@ impl RunManager {
         prices: HashMap<String, Pricing>,
         webhooks: HashMap<String, String>,
     ) -> Arc<Self> {
-        Arc::new(Self {
+        let (restart, mut pending) = mpsc::unbounded_channel::<(SessionMeta, Message)>();
+        let manager = Arc::new(Self {
             agents,
             store,
             directory,
@@ -85,7 +91,21 @@ impl RunManager {
             prices,
             webhooks,
             live: Mutex::new(HashMap::new()),
-        })
+            queued: Mutex::new(HashMap::new()),
+            restart,
+        });
+        let weak = Arc::downgrade(&manager);
+        tokio::spawn(async move {
+            while let Some((meta, message)) = pending.recv().await {
+                let Some(manager) = weak.upgrade() else {
+                    return;
+                };
+                if let Err(error) = manager.start(&meta, message).await {
+                    tracing::error!(session = %meta.id, %error, "eingereihte Nachricht nicht gestartet");
+                }
+            }
+        });
+        manager
     }
 
     /// Meldet das Ende eines Laufs an den Webhook des Mandanten, ohne darauf zu warten.
@@ -218,7 +238,7 @@ impl RunManager {
             .agents
             .get(&meta.agent)
             .ok_or(RunError::NothingToResume)?;
-        let run = agent.run(meta.id, input).await?;
+        let run = agent.run_in(meta.tenant.clone(), meta.id, input).await?;
         self.adopt(meta, run, HashMap::new()).await;
         Ok(())
     }
@@ -236,7 +256,7 @@ impl RunManager {
                 calls.insert(call.id, call);
             }
         }
-        let run = agent.resume(meta.id).await?;
+        let run = agent.resume_in(meta.tenant.clone(), meta.id).await?;
         self.adopt(meta, run, calls).await;
         Ok(())
     }
@@ -355,5 +375,15 @@ impl RunManager {
             }
         };
         let _ = self.directory.set_status(meta.id, status).await;
+        // Wartet eine Nachricht, startet mit ihr der nächste Lauf.
+        let next = self
+            .queued
+            .lock()
+            .ok()
+            .and_then(|mut queued| queued.get_mut(&meta.id).and_then(VecDeque::pop_front));
+        if let Some(message) = next {
+            // Über einen Kanal statt direkt: sonst riefe der Lauf sich selbst rekursiv auf.
+            let _ = self.restart.send((meta, message));
+        }
     }
 }

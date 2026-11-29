@@ -3,17 +3,17 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use can_core::{MemoryStore, Provider, RuleSet, Store};
-use can_providers::{Anthropic, FakeProvider, OpenAiCompat, Recording, Retry};
+use can_core::{InMemoryBank, MemoryBank, MemoryStore, Provider, RuleSet, Store};
+use can_providers::{FakeProvider, Recording, Retry};
 use can_runtime::{Agent, SystemClock};
 use can_store::SqliteStore;
 use can_tools::{
-    HttpFetch, LoadSkill, McpClient, ReadFile, SkillSet, WriteTodos, edit_file, glob, grep,
-    load_memory, ls, shell, system_prompt, write_file,
+    HttpFetch, LoadSkill, McpClient, ReadFile, SkillSet, WasmTool, WriteTodos, edit_file, glob,
+    grep, load_memory, ls, memory_tools, shell, system_prompt, write_file,
 };
 
 use crate::CliError;
-use crate::config::{Config, ProviderKind};
+use crate::config::Config;
 
 /// Vorgabe für den System-Prompt.
 pub const DEFAULT_SYSTEM: &str = "Du bist ein hilfreicher Assistent. Nutze die Tools, um Dateien zu finden, zu lesen und zu ändern oder Programme zu starten. Halte bei mehrstufigen Aufgaben einen Plan mit write_todos.";
@@ -27,7 +27,8 @@ pub struct Options {
     pub workdir: Option<PathBuf>,
     /// Basis-URL der API; ohne Angabe gelten Konfiguration und Umgebungsvariablen.
     pub base_url: Option<String>,
-    pub provider: Option<ProviderKind>,
+    /// Anbieter, etwa `anthropic`, `gemini`, `bedrock` oder `ollama`.
+    pub provider: Option<String>,
     /// SQLite-Datei für Sitzungen; ohne Angabe bleibt alles im Arbeitsspeicher.
     pub db: Option<PathBuf>,
     /// Datei, in die die Modellantworten für ein späteres Replay geschrieben werden.
@@ -44,7 +45,8 @@ pub struct App {
 }
 
 /// Wiederholungen innen, Aufzeichnung außen: aufgezeichnet wird nur, was der Lauf auch sieht.
-fn decorate<P: Provider + 'static>(provider: P, record: &Option<PathBuf>) -> Arc<dyn Provider> {
+/// Wiederholungen innen, Aufzeichnung außen: aufgezeichnet wird nur, was der Lauf auch sieht.
+fn decorate(provider: Arc<dyn Provider>, record: &Option<PathBuf>) -> Arc<dyn Provider> {
     let retrying = Retry::new(provider, Arc::new(SystemClock));
     match record {
         Some(path) => Arc::new(Recording::new(retrying, path.clone())),
@@ -56,22 +58,15 @@ fn provider(options: &Options) -> Result<Arc<dyn Provider>, CliError> {
     if let Some(path) = &options.replay {
         return Ok(Arc::new(FakeProvider::from_recording(path)?));
     }
-    let config = &options.config.provider;
-    let base_url = options.base_url.clone().or_else(|| config.base_url.clone());
-    // Basis-URL und Schlüsselquelle aus Optionen und Datei überlagern die Umgebungsvariablen.
-    let lookup = |name: &str| {
-        if name.ends_with("BASE_URL") && base_url.is_some() {
-            return base_url.clone();
-        }
-        match &config.api_key_env {
-            Some(variable) if name.ends_with("API_KEY") => std::env::var(variable).ok(),
-            _ => std::env::var(name).ok(),
-        }
-    };
-    Ok(match options.provider.unwrap_or(config.kind) {
-        ProviderKind::Openai => decorate(OpenAiCompat::from_lookup(lookup)?, &options.record),
-        ProviderKind::Anthropic => decorate(Anthropic::from_lookup(lookup)?, &options.record),
-    })
+    let mut settings = options.config.provider.clone();
+    if let Some(kind) = &options.provider {
+        settings.kind = kind.clone();
+    }
+    if options.base_url.is_some() {
+        settings.base_url = options.base_url.clone();
+    }
+    let lookup = |name: &str| std::env::var(name).ok();
+    Ok(decorate(settings.build(&lookup)?, &options.record))
 }
 
 /// Öffnet den Store der Sitzungen: die SQLite-Datei aus Optionen oder Konfiguration, sonst den
@@ -81,6 +76,16 @@ pub fn open_store(options: &Options) -> Result<Arc<dyn Store>, CliError> {
         match options.db.clone().or_else(|| options.config.db.clone()) {
             Some(path) => Arc::new(SqliteStore::open(path)?),
             None => Arc::new(MemoryStore::new()),
+        },
+    )
+}
+
+/// Das durchsuchbare Gedächtnis: in derselben SQLite-Datei wie die Sitzungen, sonst flüchtig.
+fn open_memory(options: &Options) -> Result<Arc<dyn MemoryBank>, CliError> {
+    Ok(
+        match options.db.clone().or_else(|| options.config.db.clone()) {
+            Some(path) => Arc::new(SqliteStore::open(path)?),
+            None => Arc::new(InMemoryBank::new()),
         },
     )
 }
@@ -135,6 +140,16 @@ pub async fn build_app(options: &Options) -> Result<App, CliError> {
         .store_arc(store.clone());
     if !skills.is_empty() {
         builder = builder.tool(LoadSkill::new(skills));
+    }
+    if config.memory {
+        for tool in memory_tools(open_memory(options)?) {
+            builder = builder.tool_arc(tool);
+        }
+    }
+    for wasm in &config.wasm_tools {
+        let tool = WasmTool::load(wasm.clone())
+            .map_err(|error| CliError::Config(format!("WASM-Tool {}: {error}", wasm.name)))?;
+        builder = builder.tool(tool);
     }
     if !config.http.allowed_hosts.is_empty() {
         builder = builder.tool(HttpFetch::new(config.http.allowed_hosts.clone()));

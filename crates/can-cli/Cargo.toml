@@ -4,12 +4,14 @@ description = "Binary zum Ausprobieren."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]
 can-core.workspace = true
-can-providers = { workspace = true, features = ["openai", "anthropic"] }
-can-tools = { workspace = true, features = ["http", "mcp"] }
+can-providers = { workspace = true, features = ["all"] }
+can-tools = { workspace = true, features = ["http", "mcp", "wasm"] }
 can-store = { workspace = true, features = ["sqlite"] }
 can-runtime.workspace = true
 clap.workspace = true

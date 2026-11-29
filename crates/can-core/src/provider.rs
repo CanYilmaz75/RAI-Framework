@@ -58,6 +58,12 @@ pub enum Chunk {
         index: u32,
         delta: String,
     },
+    /// Signatur des Anbieters zu einem Tool-Aufruf, die bei der nächsten Anfrage unverändert
+    /// zurückgehen muss (etwa `thoughtSignature` bei Gemini).
+    ToolCallSignature {
+        index: u32,
+        signature: String,
+    },
     Done {
         usage: Usage,
         stop: StopReason,
@@ -104,6 +110,19 @@ pub trait Provider: Send + Sync {
 
     /// Startet eine Anfrage und liefert den normalisierten Stream.
     async fn stream(&self, req: Request) -> Result<ProviderStream, ProviderError>;
+}
+
+/// Ein geteilter Provider ist selbst ein Provider; so lassen sich Dekoratoren wie `Retry` auch
+/// um einen zur Laufzeit gewählten Anbieter legen.
+#[async_trait]
+impl<P: Provider + ?Sized> Provider for std::sync::Arc<P> {
+    fn capabilities(&self, model: &str) -> Capabilities {
+        (**self).capabilities(model)
+    }
+
+    async fn stream(&self, req: Request) -> Result<ProviderStream, ProviderError> {
+        (**self).stream(req).await
+    }
 }
 
 #[cfg(test)]

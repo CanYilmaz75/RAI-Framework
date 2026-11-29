@@ -1,18 +1,19 @@
 //! Baut aus der Konfiguration eines Agenten den Agenten: Provider, Tools, Sandbox, Policy.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use can_core::{
-    BlockList, Limits, Provider, RuleSet, Secret, Store, Tool, ToolCtx, ToolError, ToolOutput,
-    ToolSpec,
+    BlockList, Limits, MemoryBank, Provider, RuleSet, Secret, Store, Tool, ToolCtx, ToolError,
+    ToolOutput, ToolSpec,
 };
-use can_providers::{Anthropic, OpenAiCompat, Retry};
-use can_runtime::{Agent, SystemClock};
+use can_providers::{ProviderSettings, Retry};
+use can_runtime::{Agent, BackgroundAgents, SubAgent, SystemClock};
 use can_tools::mcp::HttpTransport;
 use can_tools::{
-    HttpFetch, LoadSkill, McpClient, ReadFile, SandboxedShell, SkillSet, WriteTodos, edit_file,
-    glob, grep, load_memory, ls, shell, system_prompt, write_file,
+    HttpFetch, LoadSkill, McpClient, ReadFile, SandboxedShell, SkillSet, WasmTool, WriteTodos,
+    edit_file, glob, grep, load_memory, ls, memory_tools, shell, system_prompt, write_file,
 };
 
 use crate::config::{AgentConfig, ConfigError, invalid};
@@ -35,37 +36,40 @@ impl Tool for Confidential {
 }
 
 impl AgentConfig {
+    /// Die Anbieter-Einstellungen dieses Agenten.
+    pub(crate) fn provider_settings(&self) -> ProviderSettings {
+        ProviderSettings {
+            kind: self.provider.clone(),
+            base_url: self.base_url.clone(),
+            api_key_env: self.api_key_env.clone(),
+            region: self.region.clone(),
+            project: self.project.clone(),
+            location: self.location.clone(),
+            deployment: self.deployment.clone(),
+            api_version: self.api_version.clone(),
+            token_env: self.token_env.clone(),
+            token_command: self.token_command.clone(),
+        }
+    }
+
     fn provider(
         &self,
         lookup: &impl Fn(&str) -> Option<String>,
     ) -> Result<Arc<dyn Provider>, ConfigError> {
-        let source = |name: &str| {
-            if name.ends_with("BASE_URL") && self.base_url.is_some() {
-                return self.base_url.clone();
-            }
-            match &self.api_key_env {
-                Some(variable) if name.ends_with("API_KEY") => lookup(variable),
-                _ => lookup(name),
-            }
-        };
-        let clock = Arc::new(SystemClock);
-        Ok(match self.provider.as_str() {
-            "anthropic" => Arc::new(Retry::new(
-                Anthropic::from_lookup(source).map_err(invalid)?,
-                clock,
-            )),
-            _ => Arc::new(Retry::new(
-                OpenAiCompat::from_lookup(source).map_err(invalid)?,
-                clock,
-            )),
-        })
+        let provider = self
+            .provider_settings()
+            .build(lookup)
+            .map_err(|error| invalid(format!("Agent {}: {error}", self.name)))?;
+        Ok(Arc::new(Retry::new(provider, Arc::new(SystemClock))))
     }
 
     pub(crate) async fn build(
         &self,
         store: Arc<dyn Store>,
+        memory_bank: &Arc<dyn MemoryBank>,
         worker: &str,
         lookup: &impl Fn(&str) -> Option<String>,
+        built: &HashMap<String, Agent>,
     ) -> Result<Agent, ConfigError> {
         let defaults = Limits::default();
         let limits = Limits {
@@ -129,6 +133,30 @@ impl AgentConfig {
         if !skills.is_empty() {
             tools.push(Arc::new(LoadSkill::new(skills)));
         }
+        if self.memory {
+            tools.extend(memory_tools(memory_bank.clone()));
+        }
+        let earlier = |name: &String| {
+            built.get(name).cloned().ok_or_else(|| {
+                invalid(format!(
+                    "Agent {}: Sub-Agent {name} ist unbekannt oder steht erst weiter unten",
+                    self.name
+                ))
+            })
+        };
+        for name in &self.subagents {
+            let description =
+                format!("Gibt eine Aufgabe an den Agenten {name} und wartet auf seine Antwort.");
+            tools.push(Arc::new(SubAgent::new(
+                name.clone(),
+                description,
+                earlier(name)?,
+            )));
+        }
+        for name in &self.background_agents {
+            let description = format!("arbeitet als Agent {name} selbstständig im Hintergrund");
+            tools.extend(BackgroundAgents::new(name.clone(), description, earlier(name)?).tools());
+        }
         for (name, server) in &self.mcp {
             let client = match (&server.command, &server.url) {
                 (Some(command), None) => {
@@ -156,6 +184,15 @@ impl AgentConfig {
                     .await
                     .map_err(|error| invalid(format!("MCP-Server {name}: {error}")))?,
             );
+        }
+        for wasm in &self.wasm_tools {
+            let tool = WasmTool::load(wasm.clone()).map_err(|error| {
+                invalid(format!(
+                    "Agent {}, WASM-Tool {}: {error}",
+                    self.name, wasm.name
+                ))
+            })?;
+            tools.push(Arc::new(tool));
         }
         for tool in tools {
             let spec = tool.spec().clone();
