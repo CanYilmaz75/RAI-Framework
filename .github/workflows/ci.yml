@@ -34,3 +34,12 @@ jobs:
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
       - run: ./scripts/check.sh
+
+  # Bekannte Sicherheitslücken, Lizenzen und Herkunft der Abhängigkeiten.
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses bans sources

@@ -139,6 +139,42 @@ mod tests {
         assert!(message(resolve(dir.path(), "leer")).contains("nicht auflösbar"));
     }
 
+    /// Weitere Angriffe: Nachbarverzeichnis mit gleichem Anfang, relative Symlinks tiefer im
+    /// Pfad, Symlinks auf das Arbeitsverzeichnis selbst und NUL-Bytes.
+    #[cfg(unix)]
+    #[test]
+    fn tricky_paths_stay_inside() {
+        let dir = TempDir::new();
+        let sibling = dir.path().with_file_name(format!(
+            "{}-nachbar",
+            dir.path().file_name().unwrap().to_string_lossy()
+        ));
+        std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::write(sibling.join("geheim.txt"), "geheim").unwrap();
+        let sibling_name = sibling.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            message(resolve(
+                dir.path(),
+                &format!("../{sibling_name}/geheim.txt")
+            ))
+            .contains("außerhalb")
+        );
+        dir.write("sub/a.txt", b"x");
+        std::os::unix::fs::symlink("../..", dir.path().join("sub/hoch")).unwrap();
+        assert!(message(resolve(dir.path(), "sub/hoch/etc/passwd")).contains("außerhalb"));
+        std::os::unix::fs::symlink(".", dir.path().join("selbst")).unwrap();
+        assert_eq!(
+            resolve(dir.path(), "selbst/sub/a.txt").unwrap(),
+            dir.path().join("sub/a.txt")
+        );
+        // NUL-Bytes bleiben im Arbeitsverzeichnis; das Dateisystem lehnt sie später ab.
+        let nul = resolve(dir.path(), "sub/a\u{0}.txt").unwrap();
+        assert!(nul.starts_with(dir.path()));
+        assert!(std::fs::write(&nul, "x").is_err());
+        assert!(resolve(dir.path(), "x\u{0}/../../etc").is_err());
+        let _ = std::fs::remove_dir_all(&sibling);
+    }
+
     #[tokio::test]
     async fn write_text_creates_folders_and_stays_inside() {
         let dir = TempDir::new();

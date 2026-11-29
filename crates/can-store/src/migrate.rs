@@ -44,11 +44,16 @@ pub(crate) fn prepare(connection: &mut Connection) -> rusqlite::Result<()> {
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "synchronous", "FULL")?;
     connection.pragma_update(None, "foreign_keys", "ON")?;
-    let version: usize = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let version = usize::try_from(version).unwrap_or(0);
     for (index, migration) in MIGRATIONS.iter().enumerate().skip(version) {
         let transaction = connection.transaction()?;
         transaction.execute_batch(migration)?;
-        transaction.pragma_update(None, "user_version", index + 1)?;
+        transaction.pragma_update(
+            None,
+            "user_version",
+            i64::try_from(index + 1).unwrap_or(i64::MAX),
+        )?;
         transaction.commit()?;
     }
     Ok(())
@@ -63,11 +68,11 @@ mod tests {
         let mut connection = Connection::open_in_memory().unwrap();
         prepare(&mut connection).unwrap();
         prepare(&mut connection).unwrap();
-        let version: usize = connection
+        let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, MIGRATIONS.len());
-        let tables: usize = connection
+        assert_eq!(version, MIGRATIONS.len() as i64);
+        let tables: i64 = connection
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('sessions', 'events', 'blobs')",
                 [],
@@ -89,10 +94,10 @@ mod tests {
             )
             .unwrap();
         prepare(&mut connection).unwrap();
-        let version: usize = connection
+        let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, MIGRATIONS.len());
+        assert_eq!(version, MIGRATIONS.len() as i64);
         let kept: (String, Option<String>) = connection
             .query_row(
                 "SELECT payload, chain FROM events WHERE session_id = 's1'",
@@ -101,7 +106,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(kept, ("{}".to_owned(), None));
-        let memories: usize = connection
+        let memories: i64 = connection
             .query_row("SELECT count(*) FROM memories", [], |row| row.get(0))
             .unwrap();
         assert_eq!(memories, 0);
